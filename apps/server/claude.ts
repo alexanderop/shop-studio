@@ -21,8 +21,8 @@ export const edit = Effect.fn('Claude.edit')(function* (
   signal: AbortSignal,
   progress: (msg: string) => void,
 ) {
-  const prompt = `You edit the shared Vue ProductCard for a demo grocery store. No tools. Return ONLY the updated JSON object in exactly this shape, preserving unrelated settings: ${JSON.stringify(layout)}.
-order is an array of unique fields from brand,volume,origin,name,price,age. Always keep name and price. Adjacent metadata fields render together. age displays only on products with catalog restriction, such as beer and wine, never on alcohol-free drinks. For alcohol warning requests include age with ageLabel a short prefix e.g. "Age restriction: " (no number or placeholder, the catalog supplies 16+ or 18+). Use only letters, digits, spaces, colon, period, plus, hyphen in label, max 32 chars. Colors must be #RRGGBB, sizes integers 10-24, gap 2-16. showDiscount controls original price. Scope is all matching cards. Selected example: ${product}. If impossible return {"unsupported":"short reason and available alternatives"}. User request: ${JSON.stringify(request)}`
+  const prompt = `You edit the shared Vue ProductCard for a demo grocery store. No tools. Return ONLY the updated JSON object in exactly this shape, preserving unrelated settings: ${JSON.stringify({ ...layout, favorites: layout.favorites ?? true })}.
+order is an array of unique fields from brand,volume,origin,name,price,age. Always keep name and price. Adjacent metadata fields render together. age displays only on products with catalog restriction, such as beer and wine, never on alcohol-free drinks. For alcohol warning requests include age with ageLabel a short prefix e.g. "Age restriction: " (no number or placeholder, the catalog supplies 16+ or 18+). Use only letters, digits, spaces, colon, period, plus, hyphen in label, max 32 chars. Colors must be #RRGGBB, sizes integers 10-24, gap 2-16. favorites is a boolean controlling all heart buttons, saved-item functionality and the Favorites tab. Set favorites to false to remove favorites, true to restore them. showDiscount controls original price. Scope is all matching cards. Selected example: ${product}. If impossible return {"unsupported":"short reason and available alternatives"}. User request: ${JSON.stringify(request)}`
   const child = yield* Effect.acquireRelease(
     Effect.sync(() =>
       spawn(
@@ -57,8 +57,9 @@ order is an array of unique fields from brand,volume,origin,name,price,age. Alwa
           } catch {}
       }),
   )
-  return yield* Effect.tryPromise(
-    () =>
+  return yield* Effect.tryPromise({
+    catch: (cause) => (cause instanceof Error ? cause : Error(String(cause))),
+    try: () =>
       new Promise<Layout>((resolve, reject) => {
         let result = '',
           err = '',
@@ -87,7 +88,8 @@ order is an array of unique fields from brand,volume,origin,name,price,age. Alwa
           try {
             if (code !== 0 || invalid || !result)
               throw Error(err || 'Incomplete Claude response. Check your CLI login.')
-            resolve(readResult(result))
+            const updated = readResult(result)
+            resolve({ ...updated, favorites: updated.favorites ?? layout.favorites ?? true })
           } catch (e) {
             reject(e)
           }
@@ -95,5 +97,5 @@ order is an array of unique fields from brand,volume,origin,name,price,age. Alwa
         if (signal.aborted) stop()
         child.stdin.end(prompt)
       }),
-  )
+  })
 })

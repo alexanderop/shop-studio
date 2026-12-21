@@ -62,6 +62,20 @@ export async function verify(s: Proposal, progress: (msg: string) => void) {
               throw Error('Incorrect card content for ' + p.name)
           }
           await page.screenshot({ path: shot(head, width), fullPage: true })
+          const favorites = head === s.base || s.layout.favorites !== false
+          const save = page.getByRole('button', { name: /^Save / })
+          const favoritesTab = page.getByRole('button', { name: 'Favorites', exact: true })
+          if (
+            (await save.count()) !== (favorites ? products.length : 0) ||
+            (await favoritesTab.count()) !== Number(favorites)
+          )
+            throw Error('Unexpected favorites controls')
+          if (favorites) {
+            await save.first().click()
+            await favoritesTab.click()
+            if ((await page.locator('article').count()) !== 1) throw Error('Favorites filtering failed')
+            await page.getByRole('button', { name: 'Shop', exact: true }).click()
+          }
           await page.getByLabel('Add Helles Lager', { exact: true }).click()
           await page.getByRole('button', { name: 'Cart 1' }).waitFor()
           await page.getByLabel('Search products').click()
@@ -74,7 +88,7 @@ export async function verify(s: Proposal, progress: (msg: string) => void) {
             throw Error('Search or page error')
           await page.close()
           if (head === s.head)
-            progress(width + 'px · 8 cards, prices, restrictions, cart and search passed')
+            progress(width + 'px · 8 cards, prices, restrictions, favorites, cart and search passed')
         }
       } finally {
         await server.close()

@@ -1,3 +1,4 @@
+import { withoutFavorites } from '../../packages/core/favorites.ts'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, lstatSync } from 'node:fs'
 import { resolve, join } from 'node:path'
@@ -7,6 +8,7 @@ import { renderCard, type Layout } from '../../packages/core/card.ts'
 export const dir = resolve('.studio')
 mkdirSync(dir, { recursive: true, mode: 0o700 })
 export const file = 'apps/storefront/ProductCard.vue'
+const shop = 'apps/storefront/App.vue'
 export const work = (s: Proposal) => join(dir, s.proposal)
 export function run(cwd: string, cmd: string, ...args: string[]) {
   return execFileSync(cmd, args, {
@@ -54,15 +56,29 @@ export function assertClean(s: Proposal) {
 export function apply(s: Proposal, layout: Layout) {
   assertClean(s)
   const cwd = work(s)
-  if (renderCard(layout) === renderCard(s.layout))
+  const changes = new Map<string, string>()
+  if (renderCard(layout) !== renderCard(s.layout)) changes.set(file, renderCard(layout))
+  if ((layout.favorites ?? true) !== (s.layout.favorites ?? true)) {
+    const original = git(cwd, 'show', s.base + ':' + shop) + '\n'
+    if (!lstatSync(join(cwd, shop)).isFile()) throw Error('Unexpected storefront file')
+    changes.set(shop, layout.favorites === false ? withoutFavorites(original) : original)
+  }
+  if (!changes.size)
     throw Error('This request leaves the product card unchanged. Try a different change.')
-  writeFileSync(join(cwd, file), renderCard(layout))
-  git(cwd, 'add', '--', file)
-  git(cwd, 'commit', '-qm', 'feat(storefront): update product card presentation', '--', file)
+  for (const [name, content] of changes) writeFileSync(join(cwd, name), content)
+  git(cwd, 'add', '--', ...changes.keys())
+  git(
+    cwd,
+    'commit',
+    '-qm',
+    'feat(storefront): update product card presentation',
+    '--',
+    ...changes.keys(),
+  )
   return git(cwd, 'rev-parse', 'HEAD')
 }
 export function diff(s: Proposal) {
-  return git('.', 'diff', '--no-ext-diff', '--no-textconv', s.base, s.head, '--', file)
+  return git('.', 'diff', '--no-ext-diff', '--no-textconv', s.base, s.head)
 }
 export function destination() {
   try {
@@ -85,7 +101,9 @@ export function publish(s: Proposal, markCreate: () => void, attempted: boolean)
     s.head !== s.verified ||
     s.head !== s.approved ||
     s.base === s.head ||
-    git(work(s), 'diff', '--name-only', s.base, s.head) !== file
+    git(work(s), 'diff', '--name-only', '--no-renames', s.base, s.head)
+      .split('\n')
+      .some((name) => name !== file && name !== shop)
   )
     throw Error('The approved candidate or destination changed.')
   const branch = 'refs/heads/' + s.proposal

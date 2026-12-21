@@ -149,7 +149,7 @@ async function execute(c: Command, abort: AbortController) {
         message('Original card restored. There are no changes to apply.')
         return
       }
-      progress('Updated ProductCard.vue · ' + head.slice(0, 7))
+      progress('Updated storefront · ' + head.slice(0, 7))
     }
     assertClean(s)
     progress('Checking an isolated copy in Chromium')

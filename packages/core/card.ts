@@ -15,6 +15,7 @@ export const Layout = S.Struct({
   gap: S.Int.check(S.isBetween({ minimum: 2, maximum: 16 })),
   uppercase: S.Boolean,
   showDiscount: S.Boolean,
+  favorites: S.optionalKey(S.Boolean),
 })
 export type Layout = typeof Layout.Type
 export const initial: Layout = {
@@ -30,6 +31,7 @@ export const initial: Layout = {
   gap: 5,
   uppercase: false,
   showDiscount: true,
+  favorites: true,
 }
 export function decodeLayout(input: unknown) {
   const layout = S.decodeUnknownSync(Layout)(input)

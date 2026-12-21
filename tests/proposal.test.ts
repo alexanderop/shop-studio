@@ -56,3 +56,13 @@ describe('card compiler', () => {
     expect(() => readResult('{"order":')).toThrow()
   })
 })
+
+import { withoutFavorites } from '../packages/core/favorites'
+it('removes favorites state and actions without affecting the basket or offers', () => {
+  const original = readFileSync('apps/storefront/App.vue', 'utf8')
+  const updated = withoutFavorites(original)
+  expect(updated).not.toMatch(/Heart|saved|favorite|Save /i)
+  expect(updated).toContain("['Shop', 'Offers']")
+  expect(updated).toContain('change(p.id, 1)')
+  expect(() => withoutFavorites(updated)).toThrow()
+})

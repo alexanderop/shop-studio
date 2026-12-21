@@ -48,6 +48,12 @@ type Snapshot = {
   shots: string[]
 }
 const snapshot = ref<Snapshot>()
+const changedFiles = computed(() =>
+  Array.from(
+    (snapshot.value?.patch ?? '').matchAll(/^diff --git a\/apps\/storefront\/([^ ]+) b\//gm),
+    (m) => m[1],
+  ),
+)
 const s = computed(() => snapshot.value?.state)
 const online = ref(false),
   sending = ref(false),
@@ -233,7 +239,7 @@ function suggest(value: string) {
       <span class="status"><i :class="{ offline: !online }" />{{ online ? 'Local' : 'Offline' }}</span>
       <button class="border" @click="open('Review')">
         <GitPullRequest :size="15" /> Review changes
-        <span class="count">{{ snapshot.patch ? 1 : 0 }}</span>
+        <span class="count">{{ changedFiles.length }}</span>
       </button>
     </header>
     <div class="space">
@@ -280,7 +286,7 @@ function suggest(value: string) {
               <LoaderCircle :size="16" class="spin" />{{ s.activity.at(-1) || 'Preparing workspace…' }}
             </div>
             <button v-if="snapshot.patch && !locked" class="border wide" @click="open('Review')">
-              <FileCode2 :size="16" />Review ProductCard.vue <ChevronRight :size="15" />
+              <FileCode2 :size="16" />Review {{ changedFiles.join(', ') }} <ChevronRight :size="15" />
             </button>
           </template>
           <template v-else
@@ -427,7 +433,7 @@ function suggest(value: string) {
       <template v-if="dialog === 'Review'">
         <p v-if="!snapshot.patch">No changes yet. Ask Claude to edit a product card first.</p>
         <template v-else>
-          <p>ProductCard.vue · {{ s.head.slice(0, 7) }} · {{ s.phase }}</p>
+          <p>{{ changedFiles.join(', ') }} · {{ s.head.slice(0, 7) }} · {{ s.phase }}</p>
           <div v-if="snapshot.shots.length" class="row toggles">
             <button
               v-for="(v, i) in ['Before', 'After']"

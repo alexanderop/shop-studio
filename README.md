@@ -18,7 +18,7 @@ Open [the studio](http://127.0.0.1:4177). Click **Select**, then click Helles La
 
 ## What's implemented
 
-- [Domain rules](packages/core/proposal.ts) and [Vue generator](packages/core/card.ts). Editable fields include age, origin, brand, volume, name and price, with ordering and style controls. Unrestricted site editing and runtime plugins are out of scope.
+- [Domain rules](packages/core/proposal.ts) and [Vue generator](packages/core/card.ts). You can remove or restore favorites across the catalog. Editable fields include age, origin, brand, volume, name and price, with ordering and style controls. Unrestricted site editing and runtime plugins are out of scope.
 - [CLI adapter](apps/server/claude.ts). Each request uses a fresh tool-free Claude invocation with current layout and selected item. Your prompt and that context go to Claude and count against your plan. Chat history stays in the local database. No subscription tokens are read by Studio.
 - [Coordinator](apps/server/main.ts). Validated commands, durable request receipts, one active proposal, WebSocket updates and recovery after interruption. Progress is reported at milestones. A disconnected browser can reconnect.
 - [Git adapter](apps/server/git.ts) and [checks](apps/server/check.ts). Local worktrees, pinned revision screenshots and Chromium checks. The editable preview uses Vite HMR. The studio itself is built at startup. Restart after changing studio code.
