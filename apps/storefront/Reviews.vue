@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { UiButton, UiDialog } from './design-system'
 import { ref } from 'vue'
 import { Star, X } from 'lucide-vue-next'
 const props = defineProps<{ id: number; name: string; score: number | null; reviews: number }>()
 const emit = defineEmits<{ saved: [] }>()
-const dialog = ref<HTMLDialogElement>(),
+const dialog = ref<InstanceType<typeof UiDialog>>(),
   stars = ref(0),
   comment = ref(''),
   busy = ref(false),
@@ -47,18 +48,19 @@ async function submit() {
 }
 </script>
 <template>
-  <button class="rating" :aria-label="'Reviews for ' + name" @click="open">
+  <UiButton variant="plain" class="rating" :aria-label="'Reviews for ' + name" @click="open">
     <Star :size="14" :fill="score ? '#f7b33b' : 'none'" />{{
       score ? score.toFixed(1) + ' (' + reviews + ')' : 'Rate this'
     }}
-  </button>
-  <dialog ref="dialog" :aria-label="'Review ' + name">
-    <button style="float: right" aria-label="Close reviews" @click="dialog?.close()">
+  </UiButton>
+  <UiDialog ref="dialog" :aria-label="'Review ' + name">
+    <UiButton variant="plain" class="close" aria-label="Close reviews" @click="dialog?.close()">
       <X :size="18" />
-    </button>
+    </UiButton>
     <h2>{{ name }}</h2>
     <p>Your rating</p>
-    <button
+    <UiButton
+      variant="plain"
       v-for="i in 5"
       :key="i"
       :aria-pressed="i === stars"
@@ -66,71 +68,54 @@ async function submit() {
       @click="stars = i"
     >
       <Star :size="26" color="#d58c0a" :fill="stars >= i ? '#ffbf43' : 'none'" />
-    </button>
+    </UiButton>
     <textarea
       v-model="comment"
       maxlength="400"
       aria-label="Your review"
       placeholder="What did you think? (optional)"
     ></textarea>
-    <button class="submit" :disabled="!stars || busy" @click="submit">
+    <UiButton class="submit" :disabled="!stars || busy" @click="submit">
       {{ busy ? 'Posting…' : 'Post review' }}
-    </button>
+    </UiButton>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="loading">Loading reviews…</p>
     <section v-for="row in rows" :key="row.id">
       <b>{{ '★'.repeat(row.stars) }}</b> {{ row.comment }}
     </section>
-  </dialog>
+  </UiDialog>
 </template>
 <style scoped>
 .rating {
   font-size: 12px;
-  color: #516453;
+  color: var(--muted);
   padding: 5px 0;
   gap: 4px;
 }
-dialog {
-  border: 0;
-  border-radius: 20px;
-  padding: 24px;
-  width: min(380px, 92vw);
-  color: #144832;
-}
-dialog::backdrop {
-  background: #102e2166;
-}
 h2 {
-  font: 600 24px Fraunces;
+  font: 600 24px var(--font-heading);
   margin: 0;
 }
 textarea {
   width: 100%;
-  margin: 16px 0;
-  padding: 12px;
+  margin: var(--space-4) 0;
+  padding: var(--space-3);
   font: inherit;
-  border: 1px solid #d5ded8;
-  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   resize: vertical;
   min-height: 75px;
 }
 .submit {
-  background: #154f37;
-  color: white;
-  padding: 11px;
   width: 100%;
-  border-radius: 8px;
-}
-.submit:disabled {
-  opacity: 0.5;
 }
 section {
-  border-top: 1px solid #eee;
+  border-top: 1px solid var(--border);
   margin-top: 16px;
   padding-top: 12px;
   overflow-wrap: anywhere;
 }
 b {
-  color: #ad7000;
+  color: var(--warning);
 }
 </style>

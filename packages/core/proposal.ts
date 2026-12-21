@@ -3,6 +3,8 @@ import { Schema as S } from 'effect'
 export const Action = S.Literals([
   'plan',
   'prompt',
+  'design',
+  'library',
   'cancel',
   'undo',
   'redo',
@@ -95,6 +97,8 @@ export function permitted(s: Proposal, action: Command['action']): boolean {
       return s.history.length > 0 && permitted(s, 'prompt')
     case 'verify':
       return s.head !== s.base && permitted(s, 'prompt')
+    case 'design':
+    case 'library':
     case 'plan':
     case 'prompt':
       return ['ready', 'review', 'approved', 'interrupted'].includes(s.phase)
@@ -135,11 +139,15 @@ export function targetVersion(s: Proposal, c: Command) {
 export function recordVersion(s: Proposal, c: Command, head: string) {
   const previous = { head: s.current ?? s.head }
   const versions = versionsOf(s)
-  const target =
-    c.action === 'prompt'
-      ? { head, label: c.text.trim().slice(0, 120), created: Date.now() }
-      : targetVersion(s, c)
-  s.versions = c.action === 'prompt' ? [...versions, target] : versions
+  const target = ['prompt', 'library', 'design'].includes(c.action)
+    ? {
+        head,
+        label:
+          c.action === 'design' ? 'Update design tokens and guidelines' : c.text.trim().slice(0, 120),
+        created: Date.now(),
+      }
+    : targetVersion(s, c)
+  s.versions = ['prompt', 'library', 'design'].includes(c.action) ? [...versions, target] : versions
   s.history = c.action === 'undo' ? s.history.slice(0, -1) : [...s.history, previous]
   s.future =
     c.action === 'undo'

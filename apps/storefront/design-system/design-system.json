@@ -1,0 +1,55 @@
+{
+  "colors": {
+    "brand": "#154f37",
+    "on-brand": "#ffffff",
+    "surface": "#ffffff",
+    "ink": "#1b2c21",
+    "muted": "#64685f",
+    "border": "#d5ded8",
+    "soft": "#e8f3e8",
+    "banner": "#fff1cf",
+    "warning": "#88420a",
+    "danger": "#b24529"
+  },
+  "typography": { "body": "DM Sans Variable", "heading": "Fraunces", "size": 14 },
+  "spacing": { "unit": 4, "radius": 14 },
+  "guidelines": "Keep Grove calm and readable. Use the brand color for primary actions and the banner color for promotions. Show the previous price only for discounted items. Give icon buttons a descriptive aria-label. Preserve visible keyboard focus. Product artwork may use its own palette.",
+  "components": [
+    {
+      "name": "UiButton",
+      "description": "Actions, filters and icon controls",
+      "props": "variant?: primary | soft | plain (default primary). Native button attributes and default slot.",
+      "example": "<UiButton variant=\"soft\">Add to cart</UiButton>"
+    },
+    {
+      "name": "UiBadge",
+      "description": "Short labels for offers, age limits and stock",
+      "props": "variant?: default | warning | discount | danger | success",
+      "example": "<UiBadge variant=\"warning\">18+</UiBadge>"
+    },
+    {
+      "name": "UiInput",
+      "description": "Search and text entry",
+      "props": "v-model: string, native input attributes. Supply a label.",
+      "example": "<UiInput v-model=\"query\" aria-label=\"Search\" />"
+    },
+    {
+      "name": "UiPrice",
+      "description": "Euro prices with optional previous price",
+      "props": "amount: number, old?: number",
+      "example": "<UiPrice :amount=\"2.49\" :old=\"3.49\" />"
+    },
+    {
+      "name": "UiCard",
+      "description": "Product and content container",
+      "props": "default slot, native article attributes",
+      "example": "<UiCard>Content</UiCard>"
+    },
+    {
+      "name": "UiDialog",
+      "description": "Modal content with native focus handling",
+      "props": "ref exposes showModal() and close(). Supply aria-label.",
+      "example": "<UiDialog ref=\"dialog\" aria-label=\"Details\">Details</UiDialog>"
+    }
+  ]
+}

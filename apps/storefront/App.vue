@@ -22,8 +22,7 @@ async function load() {
   }
 }
 void load()
-import '@fontsource-variable/dm-sans'
-import '@fontsource/fraunces/600.css'
+import { UiButton, UiBadge, UiCard, UiInput } from './design-system'
 import './shop.css'
 const category = ref('All drinks'),
   page = ref('Shop'),
@@ -60,26 +59,27 @@ function toggleSearch() {
 </script>
 <template>
   <header>
-    <strong><Leaf :size="25" fill="#28744d" stroke="#154f37" /> grove</strong>
+    <strong><Leaf :size="25" fill="var(--brand)" stroke="var(--brand)" /> grove</strong>
     <nav>
-      <button
+      <UiButton
+        variant="plain"
         v-for="item in ['Shop', 'Offers', 'Favorites']"
         :key="item"
         :class="{ active: page === item }"
         @click="navigate(item)"
       >
         {{ item }}
-      </button>
+      </UiButton>
     </nav>
-    <button aria-label="Search products" @click="toggleSearch">
+    <UiButton variant="plain" aria-label="Search products" @click="toggleSearch">
       <Search :size="19" />
-    </button>
-    <button class="basket" @click="basket = true">
+    </UiButton>
+    <UiButton class="basket" @click="basket = true">
       <ShoppingBasket :size="18" /> Cart <b>{{ count }}</b>
-    </button>
+    </UiButton>
   </header>
   <main>
-    <input
+    <UiInput
       v-if="searching"
       v-model="search"
       autofocus
@@ -146,14 +146,15 @@ function toggleSearch() {
       </svg>
     </section>
     <div class="filters">
-      <button
+      <UiButton
+        variant="plain"
         v-for="item in ['All drinks', 'Beer', 'Wine', 'Soft drinks', 'Water']"
         :key="item"
         :class="{ chosen: category === item }"
         @click="category = item"
       >
         {{ item }}
-      </button>
+      </UiButton>
       <label
         >{{ sort }}<ChevronDown :size="14" /><select v-model="sort" aria-label="Sort products">
           <option>Featured</option>
@@ -163,16 +164,19 @@ function toggleSearch() {
       >
     </div>
     <div class="grid">
-      <article v-for="p in visible" :key="p.id" :data-product="p.id">
+      <UiCard v-for="p in visible" :key="p.id" :data-product="p.id">
         <div class="image" :style="{ background: p.bg }">
-          <Drink :p="p" /><span v-if="p.old">−{{ Math.round(100 * (1 - p.price / p.old)) }}%</span>
-          <button
+          <Drink :p="p" /><UiBadge variant="discount" class="sale" v-if="p.old"
+            >−{{ Math.round(100 * (1 - p.price / p.old)) }}%</UiBadge
+          >
+          <UiButton
+            variant="plain"
             :aria-label="'Save ' + p.name"
             :aria-pressed="saved.includes(p.id)"
             @click="saved = saved.includes(p.id) ? saved.filter((id) => id !== p.id) : [...saved, p.id]"
           >
-            <Heart :size="16" :fill="saved.includes(p.id) ? '#e06954' : 'none'" />
-          </button>
+            <Heart :size="16" :fill="saved.includes(p.id) ? 'var(--danger)' : 'none'" />
+          </UiButton>
         </div>
         <ProductCard :product="p" /><Reviews
           :id="p.id"
@@ -181,25 +185,32 @@ function toggleSearch() {
           :reviews="p.reviews"
           @saved="load"
         />
-        <button class="add" :aria-label="'Add ' + p.name" @click="change(p.id, 1)">
+        <UiButton variant="plain" class="add" :aria-label="'Add ' + p.name" @click="change(p.id, 1)">
           <Plus :size="19" />
-        </button>
-      </article>
+        </UiButton>
+      </UiCard>
     </div>
-    <p v-if="failed" role="alert">Couldn’t load drinks. <button @click="load">Try again</button></p>
+    <p v-if="failed" role="alert">
+      Couldn’t load drinks. <UiButton variant="plain" @click="load">Try again</UiButton>
+    </p>
     <p v-else-if="loading && !products.length">Loading drinks…</p>
     <p v-else-if="!visible.length">No drinks here yet. Try another category or save a favorite.</p>
   </main>
   <div v-if="basket" class="shade" @click.self="basket = false">
     <aside>
-      <button style="float: right" aria-label="Close cart" @click="basket = false"><X /></button>
+      <UiButton variant="plain" class="close" aria-label="Close cart" @click="basket = false"
+        ><X
+      /></UiButton>
       <h2>Your cart</h2>
       <p v-if="!count">Your cart is empty.</p>
       <div v-for="p in products.filter((p) => cart[p.id])" :key="p.id">
         {{ p.name }}
-        <button :aria-label="'Remove ' + p.name" @click="change(p.id, -1)"><Minus :size="16" /></button
+        <UiButton variant="plain" :aria-label="'Remove ' + p.name" @click="change(p.id, -1)"
+          ><Minus :size="16" /></UiButton
         >{{ cart[p.id]
-        }}<button :aria-label="'More ' + p.name" @click="change(p.id, 1)"><Plus :size="16" /></button>
+        }}<UiButton variant="plain" :aria-label="'More ' + p.name" @click="change(p.id, 1)"
+          ><Plus :size="16"
+        /></UiButton>
       </div>
       <p>Total €{{ products.reduce((a, p) => a + p.price * (cart[p.id] || 0), 0).toFixed(2) }}</p>
     </aside>

@@ -6,6 +6,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { WebSocketServer } from 'ws'
 import { Effect, Schema as S } from 'effect'
 import { build } from 'vite'
+import { library, designErrors, instructions, settings, saveSettings } from './design.ts'
+import type { Library } from '../../packages/core/design.ts'
 import { edit } from './claude.ts'
 import { verify, shot } from './check.ts'
 import { preview, type RequestLog } from './preview.ts'
@@ -68,6 +70,7 @@ let switching = false,
 let requests: RequestLog[] = []
 let controller: AbortController | undefined
 let live: Awaited<ReturnType<typeof preview>> | undefined
+let design: Library | undefined
 let previewUrl = ''
 let issue = ''
 const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 })
@@ -90,6 +93,7 @@ function snapshot() {
     project: { name: project.name, suggestions: project.suggestions },
     files: changed(s).map((name) => name.slice(project.source.length + 1)),
     previewUrl,
+    design,
     issue,
     repo: destination(),
     proposals: db
@@ -136,6 +140,7 @@ function progress(text: string) {
 }
 async function startPreview() {
   previewUrl = ''
+  design = undefined
   issue = ''
   if (live) {
     await live.close()
@@ -146,6 +151,7 @@ async function startPreview() {
     const root = join(dir, 'live-' + s.proposal)
     if (existsSync(root)) renameSync(root, root + '-previous-' + Date.now())
     renameSync(materialize(s.head), root)
+    design = library(sources(root))
     requests = []
     live = await preview(root, s.proposal, (item) => {
       requests = [item, ...requests].slice(0, 30)
@@ -184,7 +190,7 @@ async function execute(c: Command, abort: AbortController) {
       return
     }
     const restoring = ['undo', 'redo', 'restore'].includes(c.action)
-    if (c.action === 'prompt' || restoring) {
+    if (['prompt', 'design', 'library'].includes(c.action) || restoring) {
       if (!live) throw Error('Preview unavailable. Reopen this proposal.')
       if (restoring) {
         const previous = targetVersion(s, c)
@@ -196,22 +202,63 @@ async function execute(c: Command, abort: AbortController) {
         }
         delete s.session
       } else {
-        const reply = await Effect.runPromise(
-          Effect.scoped(
-            edit(c.text, c.selection, live.root, live.url, s.session, abort.signal, progress),
-          ),
-        )
-        if (abort.signal.aborted) throw Error('Cancelled')
-        s.session = reply.session
-        message(reply.summary)
+        const baseline = materialize(s.head)
+        try {
+          const before = sources(baseline)
+          const editing = c.action !== 'prompt'
+          if (c.action === 'design') {
+            if (!design) throw Error('No design system')
+            progress('Updating shared tokens and guidelines')
+            saveSettings(live.root, design, c.text)
+            delete s.session
+          } else {
+            let request = c.text
+            let session = editing ? undefined : s.session
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const reply = await Effect.runPromise(
+                Effect.scoped(
+                  edit(
+                    request,
+                    c.selection,
+                    live.root,
+                    live.url,
+                    session,
+                    abort.signal,
+                    progress,
+                    false,
+                    instructions(design, editing),
+                  ),
+                ),
+              )
+              if (abort.signal.aborted) throw Error('Cancelled')
+              session = reply.session
+              const problems = designErrors(before, sources(live.root), editing)
+              if (!problems.length) {
+                if (editing) delete s.session
+                else s.session = session
+                message(reply.summary)
+                break
+              }
+              if (attempt) throw Error(problems.join('\n'))
+              progress('Correcting design system violations')
+              request =
+                'Fix these design system violations for the same request. Preserve correct changes.\n' +
+                problems.join('\n')
+            }
+          }
+        } finally {
+          rmSync(baseline, { recursive: true, force: true })
+        }
       }
       if (abort.signal.aborted) throw Error('Cancelled')
+      const nextDesign = library(sources(live.root))
       const head = apply(s, live.root)
       if (head === s.head && !restoring) {
         s.phase = diff(s) ? 'review' : 'ready'
         s.activity = [...s.activity, 'No files changed']
         return
       }
+      design = nextDesign
       recordVersion(s, c, head)
       if (restoring)
         message(
@@ -280,7 +327,19 @@ async function handle(c: Command) {
     s.activity = ['Planning · reading a copy of the source']
     save(c)
     void Effect.runPromise(
-      Effect.scoped(edit(c.text, c.selection, root, '', undefined, abort.signal, progress, true)),
+      Effect.scoped(
+        edit(
+          c.text,
+          c.selection,
+          root,
+          '',
+          undefined,
+          abort.signal,
+          progress,
+          true,
+          instructions(design),
+        ),
+      ),
     )
       .then((reply) =>
         message(
@@ -337,9 +396,20 @@ async function handle(c: Command) {
       throw Error('Set origin to the intended GitHub repository and approve that destination first.')
     s.phase = 'publishing'
   } else {
-    if (c.action === 'prompt') {
+    if (c.action === 'design' || c.action === 'library') {
+      if (!design) throw Error('Start a new proposal to use the design system.')
+      if (c.action === 'design') settings(c.text)
+    }
+    if (['prompt', 'library', 'design'].includes(c.action)) {
       if (!c.text.trim()) throw Error('Invalid request')
-      message(c.text, 'user')
+      message(
+        c.action === 'design'
+          ? 'Update design tokens and guidelines'
+          : c.action === 'library'
+            ? 'Design system · ' + c.text
+            : c.text,
+        'user',
+      )
     }
     invalidate(s)
     s.phase = c.action === 'verify' ? 'checking' : 'editing'

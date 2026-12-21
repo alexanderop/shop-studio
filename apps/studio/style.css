@@ -922,3 +922,26 @@ a:focus-visible {
   padding: 22px;
   box-shadow: 0 12px 44px #27244315;
 }
+.designLink {
+  white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  .designLink span {
+    display: none;
+  }
+  .designLink {
+    padding: 6px;
+  }
+}
+@media (max-width: 420px) {
+  .top .project {
+    font-size: 0;
+    gap: 0;
+  }
+  .top .project svg:last-child {
+    display: none;
+  }
+  .top .project {
+    display: none;
+  }
+}

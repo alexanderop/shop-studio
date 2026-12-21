@@ -2,29 +2,16 @@
   box-sizing: border-box;
 }
 body {
-  font:
-    14px 'DM Sans Variable',
-    sans-serif;
-  color: #1b2c21;
+  font: var(--font-size) var(--font-body);
+  color: var(--ink);
+  background: var(--surface);
 }
-button,
-input,
+.close {
+  float: right;
+}
 select {
   font: inherit;
   color: inherit;
-}
-button {
-  background: none;
-  border: 0;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding: 5px;
-}
-button:hover {
-  opacity: 0.73;
 }
 header,
 nav,
@@ -36,15 +23,15 @@ aside div {
   align-items: center;
 }
 header {
-  gap: 20px;
-  padding: 16px 4%;
-  border-bottom: 1px solid #eeefeb;
+  gap: var(--space-5);
+  padding: var(--space-4) 4%;
+  border-bottom: 1px solid var(--border);
 }
 strong {
-  font: 600 30px Fraunces;
+  font: 600 30px var(--font-heading);
   letter-spacing: -1.6px;
-  color: #164b35;
-  gap: 4px;
+  color: var(--brand);
+  gap: var(--space-1);
 }
 nav {
   gap: 15px;
@@ -54,17 +41,17 @@ nav {
 nav button {
   font-weight: 550;
   font-size: 13px;
-  color: #64685f;
+  color: var(--muted);
 }
 .active {
-  color: #185436;
+  color: var(--brand);
   text-decoration: underline;
   text-underline-offset: 7px;
 }
 .basket,
 .chosen {
-  background: #154f37;
-  color: white;
+  background: var(--brand);
+  color: var(--on-brand);
 }
 .basket {
   border-radius: 24px;
@@ -77,24 +64,20 @@ nav button {
   border-radius: 20px;
 }
 main {
-  padding: 24px 4%;
+  padding: var(--space-6) 4%;
 }
-input {
-  width: 100%;
-  margin-bottom: 20px;
-  padding: 12px;
-  border-radius: 12px;
-  border: 1px solid #ddd;
+main > input {
+  margin-bottom: var(--space-5);
 }
 .hero {
-  background: #fff1cf;
-  border-radius: 16px;
+  background: var(--banner);
+  border-radius: var(--radius);
   height: clamp(145px, 18vw, 208px);
   position: relative;
   overflow: hidden;
   display: flex;
   align-items: center;
-  color: #193e2f;
+  color: var(--ink);
 }
 .hero div {
   padding: 0 5%;
@@ -112,17 +95,17 @@ input {
   bottom: -1%;
 }
 h1 {
-  font: 600 clamp(32px, 5.2vw, 64px)/1.2 Fraunces;
+  font: 600 clamp(32px, 5.2vw, 64px)/1.2 var(--font-heading);
   letter-spacing: -0.05em;
   margin: 6px 0;
 }
 .hero p {
   margin: 0;
-  color: #415642;
+  color: var(--muted);
 }
 .filters {
-  gap: 8px;
-  margin: 24px 0;
+  gap: var(--space-2);
+  margin: var(--space-6) 0;
   overflow: auto;
   white-space: nowrap;
 }
@@ -132,12 +115,12 @@ label {
   padding: 9px 15px;
   font-size: 13px;
   font-weight: 550;
-  border: 1px solid #e5e6e2;
+  border: 1px solid var(--border);
 }
 .filters label {
   margin-left: auto;
   position: relative;
-  gap: 8px;
+  gap: var(--space-2);
   border: 0;
   padding-right: 2px;
 }
@@ -151,14 +134,10 @@ select {
 .grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 26px 16px;
-}
-article {
-  position: relative;
-  border-radius: 14px;
+  gap: 26px var(--space-4);
 }
 .image {
-  border-radius: 14px;
+  border-radius: var(--radius);
   position: relative;
   overflow: hidden;
   aspect-ratio: 1/1.06;
@@ -170,7 +149,7 @@ article {
   height: auto;
 }
 .image button,
-.image span,
+.image .sale,
 .add {
   position: absolute;
   border-radius: 50%;
@@ -180,21 +159,17 @@ article {
   width: 29px;
   height: 29px;
 }
-.image span {
+.image .sale {
   left: 10px;
-  font-size: 11px;
   width: auto;
   right: auto;
-  border-radius: 7px;
-  background: #fff;
-  color: #b24529;
-  font-weight: bold;
-  padding: 4px 7px;
   height: auto;
+  background: var(--surface);
+  border-radius: calc(var(--radius) / 2);
 }
 .add {
-  background: #e8f3e8;
-  color: #175535;
+  background: var(--soft);
+  color: var(--brand);
   top: auto;
   bottom: 0;
   right: 0;
@@ -208,15 +183,15 @@ article {
   z-index: 4;
 }
 aside {
-  background: white;
+  background: var(--surface);
   height: 100%;
   width: min(340px, 100%);
   margin-left: auto;
-  padding: 20px;
+  padding: var(--space-5);
 }
 aside div {
   justify-content: space-between;
-  margin: 20px 0;
+  margin: var(--space-5) 0;
 }
 @media (max-width: 820px) {
   .grid {
@@ -226,7 +201,7 @@ aside div {
     right: -6%;
   }
   .filters button {
-    padding: 8px 12px;
+    padding: var(--space-2) var(--space-3);
   }
 }
 @media (max-width: 650px) {

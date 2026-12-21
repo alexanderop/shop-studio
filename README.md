@@ -22,6 +22,20 @@ Restoring code resets Claude's session and clears approval. The proposal databas
 
 **Plan** gives Claude a separate source snapshot with only Read, Glob and Grep. Use **Use plan in Build** to draft a request you can revise before sending. **Edit text** picks visible copy in the preview and prepares a replacement request. **Select** attaches an element as context for any other change. On phones switch between Assistant and Preview using the header. Search saved proposals from the project menu.
 
+## Design system
+
+Open **Design system** in the top bar. Older proposals stay on their original source. Start a new proposal to use the library. Try changing **Colors → Brand**. The gallery updates immediately. **Save changes** writes a local revision and runs the normal checks without a Claude request. **Reset** discards the unsaved settings. Saved changes can be reviewed and undone. A library change applies to the current proposal and reaches other new proposals when merged into main.
+
+[The Grove library](apps/storefront/design-system) is part of the storefront source tree. Its [catalog](apps/storefront/design-system/design-system.json) contains the tokens, usage guidance, props and examples Claude receives in Plan and Build. **Usage** finds direct component tags in shop files. Aliases, dynamic references and indirect usage are outside this count.
+
+- Ask the shop assistant to show the product age below the price. It can reuse UiBadge and compose other components. Shop requests cannot save changes inside the shared folder.
+- To extend the library, open **Components → Edit library** and request a new variant. Only files under design-system/ may change in this mode. The agent can read the entire shop in either mode. The server checks changed files before committing. These are editing scopes, not separate user accounts.
+- To add a component by hand, create a UiName.vue file, export it from index.ts, describe it in design-system.json and render it with a matching data-example attribute in Gallery.vue. The gallery runs inside the local development preview. To reuse this library in a compatible Vue shop, copy the folder, load its theme module once, and use its named exports. There is no remote package synchronization.
+
+[Design checks](apps/server/design.ts) compare source patterns per file. New native equivalents of supported controls, inline styles, common literal colors, token overrides and pixel spacing trigger one Claude correction attempt. A remaining violation blocks the edit. Existing literals, including illustrations, are grandfathered. These checks are heuristic. Review the rendered result for consistency and contrast. Verification checks accessible names for visible buttons, textboxes and comboboxes and renders catalog examples.
+
+Run `node tests/design-journey.ts` with a fresh library proposal active to test the manager. Add `--new --save` to create a proposal and test saving and undoing a brand change.
+
 ## Local API
 
 [The storefront](apps/storefront/App.vue) fetches products from [the editable API](apps/storefront/api/index.ts). Try “Let shoppers filter by country and fetch only matching products from the server.” Click **API** to inspect the last 30 requests in this preview, including their status and duration. Query strings and bodies are omitted.

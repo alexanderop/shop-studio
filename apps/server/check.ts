@@ -1,3 +1,5 @@
+import { library, designErrors } from './design.ts'
+import { sources } from './files.ts'
 import { chromium } from 'playwright'
 import { join, resolve } from 'node:path'
 import { rmSync } from 'node:fs'
@@ -12,9 +14,18 @@ export async function verify(s: Proposal, progress: (msg: string) => void) {
   validatePaths(changed(s))
   const browser = await chromium.launch()
   try {
+    let original: ReturnType<typeof sources> | undefined
     for (const head of [s.base, s.head]) {
       const root = materialize(head)
       try {
+        const files = sources(root)
+        const info = library(files)
+        if (head === s.base) original = files
+        if (info && original && head === s.head) {
+          const problems = designErrors(original, files, 'review')
+          if (problems.length) throw Error(problems.join('\n'))
+          progress('Design tokens and component reuse checked')
+        }
         if (head === s.head) {
           const { stdout } = await promisify(execFile)(
             process.execPath,
@@ -52,8 +63,28 @@ export async function verify(s: Proposal, progress: (msg: string) => void) {
                 (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth))
               )
                 throw Error('Rendering failed or horizontal overflow at ' + width + 'px')
+              if (info && head === s.head) {
+                for (const role of ['button', 'textbox', 'combobox'] as const) {
+                  const controls = page.getByRole(role)
+                  const named = page.getByRole(role, { name: /\S/ })
+                  if ((await controls.count()) !== (await named.count()))
+                    throw Error('Missing accessible name for ' + role + ' at ' + width + 'px')
+                }
+                if (width === 1440) progress('Visible buttons and form controls have accessible names')
+              }
               await page.screenshot({ path: shot(head, width), fullPage: true })
               await project.check(page)
+              if (info && head === s.head && width === 1440) {
+                await page.goto(server.url + 'design-system/index.html')
+                for (const c of info.design.components)
+                  await page
+                    .locator('[data-example="' + c.name + '"]')
+                    .first()
+                    .waitFor({ timeout: 4000 })
+                progress(
+                  'Design system · ' + info.design.components.length + ' component examples rendered',
+                )
+              }
               if (errors.length) throw Error(errors[0])
               if (head === s.head) progress(width + 'px · rendering and project checks passed')
             } finally {

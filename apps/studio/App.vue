@@ -43,8 +43,11 @@ import type { Proposal, Command } from '../../packages/core/proposal'
 
 import '@fontsource-variable/inter'
 import './style.css'
+import DesignSystem from './DesignSystem.vue'
+import type { Library } from '../../packages/core/design'
 import AgentProgress from './AgentProgress.vue'
 type Snapshot = {
+  design?: Library
   versions: { head: string; label: string; created?: number; widths: number[] }[]
   files: string[]
   project: { name: string; suggestions: { label: string; prompt: string }[] }
@@ -224,7 +227,12 @@ watch(
 watch(
   () => s.value?.head,
   (head, previous) => {
-    if (previous && head !== previous && ['Review', 'Version history'].includes(dialog.value)) close()
+    if (
+      previous &&
+      head !== previous &&
+      ['Review', 'Version history', 'Design system'].includes(dialog.value)
+    )
+      close()
   },
 )
 function scrollCapture(e: Event) {
@@ -246,9 +254,12 @@ async function act(action: Command['action'], proposal = '') {
     action: action === 'prompt' && plan.value ? 'plan' : action,
     version: s.value.version,
     id: crypto.randomUUID(),
-    text:
-      action === 'new' || action === 'restore' ? proposal : action === 'prompt' ? text.value.trim() : '',
-    selection: selected.value,
+    text: ['new', 'restore', 'library', 'design'].includes(action)
+      ? proposal
+      : action === 'prompt'
+        ? text.value.trim()
+        : '',
+    selection: action === 'prompt' ? selected.value : '',
   }
   if (action === 'prompt' && !c.text) return
   error.value = ''
@@ -265,7 +276,7 @@ async function act(action: Command['action'], proposal = '') {
       selected.value = ''
       tab.value = 'Assistant'
     }
-    if (['undo', 'redo', 'restore'].includes(action)) {
+    if (['undo', 'redo', 'restore', 'design', 'library'].includes(action)) {
       selected.value = ''
       inspecting.value = false
       tab.value = 'Assistant'
@@ -330,6 +341,14 @@ function suggest(value: string) {
         · {{ s.proposal.slice(9, 15) }} <ChevronDown :size="12" />
       </button>
       <div class="end"></div>
+      <button
+        class="designLink"
+        aria-label="Design system"
+        title="Design system"
+        @click="open('Design system')"
+      >
+        <Palette :size="16" /><span>Design system</span>
+      </button>
       <span class="status"><i :class="{ offline: !online }" />{{ online ? 'Local' : 'Offline' }}</span>
       <button class="mobileSwitch" @click="collapsed = !collapsed">
         {{ collapsed ? 'Assistant' : 'Preview' }}
@@ -601,7 +620,10 @@ function suggest(value: string) {
     <dialog
       ref="modal"
       @close="dialog = ''"
-      :class="{ review: dialog === 'Review', versions: dialog === 'Version history' }"
+      :class="{
+        review: dialog === 'Review',
+        versions: dialog === 'Version history' || dialog === 'Design system',
+      }"
     >
       <div class="row">
         <h2>{{ dialog === 'Review' ? 'Review changes' : dialog }}</h2>
@@ -615,6 +637,24 @@ function suggest(value: string) {
           Add to prompt
         </button>
       </form>
+      <template v-if="dialog === 'Design system'">
+        <DesignSystem
+          v-if="snapshot.design && snapshot.previewUrl"
+          :info="snapshot.design"
+          :url="snapshot.previewUrl"
+          :disabled="locked || finished"
+          @submit="act"
+        />
+        <template v-else
+          ><p>
+            This proposal predates the shared library. Start a new proposal to explore the design system.
+            Your work here stays saved.
+          </p>
+          <button class="primary" :disabled="locked" @click="act('new')">
+            Start new proposal
+          </button></template
+        >
+      </template>
       <template v-if="dialog === 'Project'"
         ><h3>{{ snapshot.project.name }}</h3>
         <p>Local workspace · main</p>

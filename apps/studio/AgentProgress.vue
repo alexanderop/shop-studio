@@ -15,6 +15,9 @@ const failed = computed(
       (props.state.phase === 'review' && props.state.verified !== props.state.head)),
 )
 const actions: Record<string, string> = {
+  'Updating shared tokens and guidelines': 'Applying design settings',
+  'Correcting design system violations': 'Fixing design inconsistencies',
+  'Design tokens and component reuse checked': 'Checking TypeScript',
   'Opening project sources': 'Opening your shop',
   'Claude Code connected': 'Understanding your request',
   Glob: 'Finding the relevant files',
@@ -37,6 +40,7 @@ const title = computed(() => {
   const s = props.state
   if (!props.online) return 'Waiting to reconnect'
   if (running.value) {
+    if (last.value.includes(' · design-system/')) return 'Working on shared components'
     if (last.value.startsWith('Committed source')) return 'Preparing the updated preview'
     return (
       actions[last.value] ??
