@@ -51,6 +51,14 @@ function choose(e: Event, p: Product) {
 function change(id: number, by: number) {
   cart.value[id] = Math.max(0, (cart.value[id] || 0) + by)
 }
+function navigate(item: string) {
+  page.value = item
+  category.value = 'All drinks'
+}
+function toggleSearch() {
+  searching.value = !searching.value
+  search.value = ''
+}
 </script>
 <template>
   <header>
@@ -60,21 +68,12 @@ function change(id: number, by: number) {
         v-for="item in ['Shop', 'Offers', 'Favorites']"
         :key="item"
         :class="{ active: page === item }"
-        @click="
-          page = item
-          category = 'All drinks'
-        "
+        @click="navigate(item)"
       >
         {{ item }}
       </button>
     </nav>
-    <button
-      aria-label="Search products"
-      @click="
-        searching = !searching
-        search = ''
-      "
-    >
+    <button aria-label="Search products" @click="toggleSearch">
       <Search :size="19" />
     </button>
     <button class="basket" @click="basket = true">
