@@ -105,5 +105,27 @@
     },
     true,
   )
+  // A loaded document can still have an empty Vue root after a failed hot update.
+  let rendered = false,
+    pending = false
+  function report() {
+    pending = false
+    const root = document.getElementById('app') || document.body
+    const visible =
+      !!root &&
+      !document.querySelector('vite-error-overlay') &&
+      (!!root.innerText.trim() || !!root.querySelector('img,svg,video,canvas,input'))
+    if (visible !== rendered) {
+      rendered = visible
+      send({ type: visible ? 'rendered' : 'blank' })
+    }
+  }
+  new MutationObserver(() => {
+    if (!pending) {
+      pending = true
+      requestAnimationFrame(report)
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true, characterData: true })
   send({ type: 'ready' })
+  report()
 })()

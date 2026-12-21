@@ -42,6 +42,7 @@ import type { Proposal, Command } from '../../packages/core/proposal'
 
 import '@fontsource-variable/inter'
 import './style.css'
+import AgentProgress from './AgentProgress.vue'
 type Snapshot = {
   files: string[]
   project: { name: string; suggestions: { label: string; prompt: string }[] }
@@ -106,11 +107,16 @@ function connect() {
 }
 onMounted(connect)
 const loaded = ref(false)
-watch(
-  () => snapshot.value?.previewUrl,
-  () => (loaded.value = false),
-)
-const generation = computed(() => s.value?.proposal + '-' + reload.value)
+const stalled = ref(false)
+const generation = computed(() => [s.value?.proposal, s.value?.head, reload.value].join('-'))
+watch([generation, () => snapshot.value?.previewUrl, loaded], (_, old, cleanup) => {
+  if (old[0] !== generation.value || old[1] !== snapshot.value?.previewUrl) loaded.value = false
+  stalled.value = false
+  if (!loaded.value && snapshot.value?.previewUrl) {
+    const timer = setTimeout(() => (stalled.value = true), 10000)
+    cleanup(() => clearTimeout(timer))
+  }
+})
 const src = computed(() =>
   snapshot.value?.previewUrl
     ? snapshot.value.previewUrl +
@@ -180,6 +186,8 @@ window.addEventListener('message', (e) => {
     return
   if (e.data.type === 'escape') cancelPick()
   if (e.data.type === 'ready') inspect()
+  if (e.data.type === 'rendered') loaded.value = true
+  if (e.data.type === 'blank') loaded.value = false
   if (e.data.type === 'select' && inspecting.value && typeof e.data.selection === 'string') {
     selected.value = e.data.selection.slice(0, 1100)
     inspecting.value = false
@@ -400,30 +408,13 @@ function suggest(value: string) {
                 <Hammer :size="14" />Use plan in Build
               </button>
             </div>
-            <div
-              v-if="snapshot.planning || s.phase === 'editing' || s.phase === 'checking'"
-              class="running"
-              role="status"
-            >
-              <LoaderCircle :size="16" class="spin" />{{ s.activity.at(-1) || 'Preparing workspace…' }}
-            </div>
-            <section
-              v-if="s.phase === 'checking' || (s.checks.length && snapshot.patch)"
-              class="checks"
-              aria-live="polite"
-            >
-              <strong class="row"
-                ><ShieldCheck :size="16" />
-                {{
-                  s.phase === 'checking'
-                    ? 'Running checks'
-                    : s.verified === s.head
-                      ? 'Checks passed'
-                      : 'Verification incomplete'
-                }}</strong
-              >
-              <div v-for="check in s.checks" class="row"><Check :size="14" />{{ check }}</div>
-            </section>
+            <AgentProgress
+              v-if="s.activity.length"
+              :key="s.proposal"
+              :state="s"
+              :planning="snapshot.planning"
+              :online="online"
+            />
             <button v-if="snapshot.patch && !locked" class="border wide" @click="open('Review')">
               <FileCode2 :size="16" />Review {{ changedFiles.length }} changed
               {{ changedFiles.length === 1 ? 'file' : 'files' }} <ChevronRight :size="15" />
@@ -522,7 +513,7 @@ function suggest(value: string) {
             </button>
           </div>
           <div class="row right">
-            <span class="live" v-if="src && !snapshot.issue"><i /> Live preview</span
+            <span class="live" v-if="src && loaded && online && !snapshot.issue"><i /> Live preview</span
             ><button aria-label="Reload preview" @click="refresh"><RotateCw :size="16" /></button
             ><a :href="snapshot.previewUrl" aria-label="Open preview" target="_blank" rel="noopener"
               ><ArrowUpRight :size="19"
@@ -530,14 +521,24 @@ function suggest(value: string) {
           </div>
         </div>
         <div class="stage">
-          <div class="preparing row" role="status" v-if="!snapshot.issue && (!src || !loaded)">
+          <div
+            class="preparing row"
+            role="status"
+            v-if="!snapshot.issue && !stalled && (!src || !loaded)"
+          >
             <LoaderCircle :size="16" class="spin" />Opening preview…
+          </div>
+          <div v-if="stalled && !snapshot.issue" class="preparing retry" role="alert">
+            <strong>Preview didn’t render</strong>
+            <p>Your proposal is saved. Reload the preview or open it in a separate tab.</p>
+            <button class="primary" @click="refresh">Try again</button>
+            <a :href="snapshot.previewUrl" target="_blank" rel="noopener">Open preview ↗</a>
           </div>
           <p v-if="snapshot.issue" class="err">{{ snapshot.issue }}</p>
           <iframe
             v-else-if="src"
             title="Application preview"
-            @load="loaded = true"
+            :key="generation"
             ref="frame"
             :class="[mode, { selecting: inspecting }]"
             :src="src"

@@ -36,10 +36,14 @@ const tools = [
   {
     name: 'inspect',
     description:
-      'Render the current local app in Chromium. Returns screenshot, visible page text and errors. Optionally click one visible element by exact text first.',
+      'Render the current local app in Chromium. Returns screenshot, visible page text and errors. Optionally click one visible element by exact text or click a button by its accessible name (including icon-only buttons) with buttonName.',
     inputSchema: {
       type: 'object',
-      properties: { mobile: { type: 'boolean' }, click: { type: 'string' } },
+      properties: {
+        mobile: { type: 'boolean' },
+        click: { type: 'string' },
+        buttonName: { type: 'string' },
+      },
       additionalProperties: false,
     },
   },
@@ -99,15 +103,27 @@ async function call(name: string, args: unknown) {
       .context()
       .route('**/*', (r) => (r.request().url().startsWith(url) ? r.continue() : r.abort()))
     await page.goto(url, { waitUntil: 'networkidle' })
-    if (args && typeof args === 'object' && 'click' in args && typeof args.click === 'string')
+    if (args && typeof args === 'object' && 'buttonName' in args && typeof args.buttonName === 'string')
+      await page.getByRole('button', { name: args.buttonName, exact: true }).click()
+    else if (args && typeof args === 'object' && 'click' in args && typeof args.click === 'string')
       await page.getByText(args.click, { exact: true }).first().click()
     return [
       {
         type: 'text',
-        text: ('Errors: ' + errors.join('; ') + '\n' + (await page.locator('body').innerText())).slice(
-          0,
-          3500,
-        ),
+        text: (
+          'Buttons: ' +
+          (await page.getByRole('button').evaluateAll((nodes) =>
+            nodes
+              .map((node) => node.getAttribute('aria-label') || node.textContent?.trim())
+              .filter(Boolean)
+              .slice(0, 40)
+              .join(', '),
+          )) +
+          '\nErrors: ' +
+          errors.join('; ') +
+          '\n' +
+          (await page.locator('body').innerText())
+        ).slice(0, 3500),
       },
       {
         type: 'image',

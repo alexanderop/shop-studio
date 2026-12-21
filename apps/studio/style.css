@@ -57,8 +57,7 @@ button.active,
 .status,
 .branch,
 .live,
-.record,
-.running {
+.record {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -377,8 +376,7 @@ iframe {
   gap: 7px;
   margin-bottom: 6px;
 }
-.bubble svg,
-.running svg {
+.bubble svg {
   color: var(--purple);
 }
 .user {
@@ -387,7 +385,6 @@ iframe {
   margin-left: 20px;
   color: #282134;
 }
-.running,
 .record {
   padding: 9px 0;
   color: var(--muted);
@@ -396,7 +393,6 @@ iframe {
 .record svg {
   color: #239555;
 }
-.running svg,
 .record svg {
   flex: none;
 }
@@ -636,8 +632,7 @@ aside {
   margin-top: 12px;
   background: white;
 }
-.plan,
-.running {
+.plan {
   border: 1px solid #ded6f7;
   background: #f9f7ff;
   border-radius: 12px;
@@ -804,25 +799,6 @@ a:focus-visible {
   border-radius: 4px;
   padding: 1px 3px;
 }
-.checks {
-  padding: 14px;
-  background: #f8faf9;
-  border-radius: 12px;
-  border: 1px solid #dfece7;
-  margin: 12px 0;
-}
-.checks strong {
-  color: #216e55;
-}
-.checks div {
-  font-size: 12px;
-  margin-top: 8px;
-  color: #4b5c55;
-}
-.checks svg {
-  flex: none;
-  color: #288464;
-}
 .preparing {
   position: absolute;
   top: 45%;
@@ -832,4 +808,18 @@ a:focus-visible {
   border: 1px solid var(--line);
   border-radius: 12px;
   pointer-events: none;
+}
+
+.preparing {
+  z-index: 2;
+}
+.preparing.retry {
+  pointer-events: auto;
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: min(360px, 92%);
+  color: inherit;
+  text-align: center;
+  padding: 22px;
+  box-shadow: 0 12px 44px #27244315;
 }
