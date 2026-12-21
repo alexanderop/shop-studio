@@ -12,7 +12,7 @@ export const State=S.Struct({
 })
 export type Proposal={-readonly [K in keyof typeof State.Type]: (typeof State.Type)[K]}
 export function fresh(proposal:string,base:string):Proposal{return {version:0,proposal,base,head:base,phase:'ready',messages:[],activity:[],checks:[],history:[],layout:initial,verified:'',approved:'',pr:'',destination:''}}
-export function permitted(s:Proposal,action:Command['action']){
+export function permitted(s:Proposal,action:Command['action']):boolean{
  switch(action){
  case 'cancel':return s.phase==='editing'
  case 'approve':return s.phase==='review'&&s.head!==s.base&&s.verified===s.head

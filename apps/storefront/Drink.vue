@@ -16,7 +16,6 @@ defineProps<{p:Product}>()
 <rect x="73" y="94" width="44" height="58" fill="#fdf7e5"/>
 <g fill="currentColor" text-anchor="middle" font-family="Georgia"><text x="95" y="106" font-size="5">DOMAINE</text><text x="95" y="117" font-size="12">VERT</text><text x="95" y="145" font-size="3.6">{{p.sub}}</text></g>
 <path d="M78 137l9-10 5 4 7-10 13 16Z" fill="#abb082"/><path d="M76 138q12-9 24-7l14 7" fill="#768263"/>
-<use :href="'#b'+p.id" fill="url(#glass)" style="fill:url(#glass)" opacity=".55"/>
 <path d="M86 10H104V53C104 69 117 67 117 87V170Q117 178 112 178H78Q73 178 73 170V87C73 67 86 69 86 53Z" fill="url(#glass)"/>
 </g>
 <g v-else :transform="p.shape==='slim'?'translate(9 -6) scale(.905 1.035)':''">
@@ -26,7 +25,7 @@ defineProps<{p:Product}>()
 <template v-if="p.brand==='Alpine'">
 <path d="M62 112l18-25 7 6 13-21 28 39v50H62Z"/><path d="M69 107l11-17 1 8 6-3 13-19 10 18-11-8-4 9-4-1-12 17 2-10Z" fill="#fff9db"/>
 <text x="95" y="48" font-size="5" letter-spacing="1">EST. 1892</text>
-<text x="95" y="70" font-family="Georgia" font-style="italic" font-weight="bold" font-size="21" letter-spacing="-1">Alpine</text>
+<text x="95" y="70" font-family="Georgia" font-style="italic" font-weight="bold" font-size="18" letter-spacing="-1">Alpine</text>
 <text x="95" y="127" font-weight="bold" font-size="6.4" fill="white">{{p.sub}}</text>
 <path stroke="#ffdf91" d="M76 133h38M84 136h22"/><text x="95" y="152" font-size="5" fill="white">{{p.volume}}</text>
 </template>
