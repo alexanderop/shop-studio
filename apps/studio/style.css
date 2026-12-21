@@ -574,3 +574,25 @@ pre {
     padding: 4px;
   }
 }
+button.identity {
+  padding: 0;
+  color: inherit;
+}
+@media (max-width: 740px) {
+  .tabs {
+    display: flex;
+    height: 35px;
+  }
+  aside {
+    flex: 0 0 42%;
+  }
+  .suggestion {
+    padding: 9px;
+  }
+  .welcome br {
+    display: initial;
+  }
+  .welcome h1 {
+    line-height: 1.2;
+  }
+}

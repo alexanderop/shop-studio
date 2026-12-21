@@ -152,7 +152,12 @@ window.addEventListener('message', (e) => {
 })
 watch(
   () => [s.value?.messages.length, s.value?.activity.length, tab.value],
-  () => nextTick(() => conversation.value?.scrollTo({ top: conversation.value.scrollHeight })),
+  () =>
+    nextTick(() =>
+      conversation.value?.scrollTo({
+        top: s.value?.messages.length ? conversation.value.scrollHeight : 0,
+      }),
+    ),
 )
 watch(
   () => s.value?.head,
@@ -216,9 +221,9 @@ function suggest(value: string) {
 <template>
   <div class="studio" v-if="s && snapshot">
     <header class="top">
-      <div class="identity">
+      <button class="identity" aria-label="Project menu" @click="open('Project')">
         <span class="logo"><Layers :size="21" stroke-width="2.4" /></span>Shop Studio
-      </div>
+      </button>
       <span class="slash">/</span
       ><button class="project" @click="open('Project')">
         <Store :size="16" />Grove Market <ChevronDown :size="14" />
