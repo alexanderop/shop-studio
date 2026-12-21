@@ -51,6 +51,7 @@ export async function verify(s: Proposal, progress: (msg: string) => void) {
                 (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth))
               )
                 throw Error('Rendering failed or horizontal overflow at ' + width + 'px')
+              await project.ready(page)
               await page.screenshot({ path: shot(head, width), fullPage: true })
               await project.check(page)
               if (errors.length) throw Error(errors[0])

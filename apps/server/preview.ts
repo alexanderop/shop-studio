@@ -1,23 +1,28 @@
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync, realpathSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, realpathSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { createInterface } from 'node:readline'
 import { dir } from './git.ts'
-export async function preview(root: string) {
+export async function preview(root: string, proposal?: string) {
   const cache = mkdtempSync(resolve(dir, 'cache-'))
+  if (proposal && !/^proposal-[a-f0-9-]+$/.test(proposal)) throw Error('Invalid proposal')
+  const data = proposal ? resolve(dir, 'data', proposal) : cache
+  mkdirSync(data, { recursive: true, mode: 0o700 })
+  if (realpathSync(data) !== resolve(realpathSync(dir), data.slice(dir.length + 1)))
+    throw Error('Unexpected database location')
   const quoted = (path: string) => JSON.stringify(realpathSync(path))
   const policy = `(version 1)
  (allow default)
  (deny file-read-data (subpath ${quoted(process.env.HOME!)}))
- (allow file-read-data (literal ${quoted('.')}) (subpath ${quoted(root)}) (subpath ${quoted(cache)}) (subpath ${quoted('node_modules')}) (subpath ${quoted(dirname(process.execPath))}) (literal ${quoted('package.json')}) (literal ${quoted('apps/server/preview-worker.ts')}) (literal ${quoted('apps/server/inspector.js')}))
+ (allow file-read-data (subpath ${quoted(data)}) (literal ${quoted('apps/server/api.ts')}) (literal ${quoted('apps/server/api-worker.ts')}) (literal ${quoted('.')}) (subpath ${quoted(root)}) (subpath ${quoted(cache)}) (subpath ${quoted('node_modules')}) (subpath ${quoted(dirname(process.execPath))}) (literal ${quoted('package.json')}) (literal ${quoted('apps/server/preview-worker.ts')}) (literal ${quoted('apps/server/inspector.js')}))
  (deny file-write*)
- (allow file-write* (subpath ${quoted(cache)}) (literal "/dev/null"))
+ (allow file-write* (subpath ${quoted(data)}) (subpath ${quoted(cache)}) (literal "/dev/null"))
  (deny network-outbound)
  (deny process-exec)
  (allow process-exec (literal ${quoted(process.execPath)}))`
   const child = spawn(
     '/usr/bin/sandbox-exec',
-    ['-p', policy, process.execPath, resolve('apps/server/preview-worker.ts'), root, cache],
+    ['-p', policy, process.execPath, resolve('apps/server/preview-worker.ts'), root, cache, data],
     { env: { PATH: dirname(process.execPath), HOME: cache, TMPDIR: cache } },
   )
   let err = ''

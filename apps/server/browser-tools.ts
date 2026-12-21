@@ -10,6 +10,20 @@ const url = process.argv[2]
 if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) throw Error('Missing local preview')
 const tools = [
   {
+    name: 'api',
+    description: 'Test a local /api/ route. Writes affect only this proposal database.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        method: { enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
+        body: {},
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'remove',
     description: 'Delete one existing project source file by relative path. Never deletes directories.',
     inputSchema: {
@@ -36,6 +50,26 @@ const tools = [
   },
 ]
 async function call(name: string, args: unknown) {
+  if (name === 'api') {
+    if (!args || typeof args !== 'object' || !('path' in args) || typeof args.path !== 'string')
+      throw Error('Missing API path')
+    const endpoint = new URL(args.path, url)
+    const method = 'method' in args ? String(args.method) : 'GET'
+    if (
+      endpoint.origin !== new URL(url).origin ||
+      !endpoint.pathname.startsWith('/api/') ||
+      !['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
+    )
+      throw Error('Use a local API path')
+    const response = await fetch(endpoint, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: method === 'GET' ? undefined : JSON.stringify('body' in args ? args.body : null),
+      redirect: 'error',
+      signal: AbortSignal.timeout(9000),
+    })
+    return [{ type: 'text', text: response.status + ' ' + (await response.text()).slice(0, 7000) }]
+  }
   if (name === 'remove') {
     if (
       !args ||
@@ -64,7 +98,7 @@ async function call(name: string, args: unknown) {
     await page
       .context()
       .route('**/*', (r) => (r.request().url().startsWith(url) ? r.continue() : r.abort()))
-    await page.goto(url)
+    await page.goto(url, { waitUntil: 'networkidle' })
     if (args && typeof args === 'object' && 'click' in args && typeof args.click === 'string')
       await page.getByText(args.click, { exact: true }).first().click()
     return [

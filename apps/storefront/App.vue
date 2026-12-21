@@ -3,7 +3,25 @@ import { computed, ref } from 'vue'
 import { Heart, ShoppingBasket, Plus, Minus, Search, X, ChevronDown, Leaf } from 'lucide-vue-next'
 import ProductCard from './ProductCard.vue'
 import Drink from './Drink.vue'
-import { products } from './catalog'
+import type { Product } from './catalog'
+import Reviews from './Reviews.vue'
+const products = ref<(Product & { score: number | null; reviews: number })[]>([])
+const loading = ref(false),
+  failed = ref(false)
+async function load() {
+  loading.value = true
+  failed.value = false
+  try {
+    const response = await fetch('/api/products')
+    if (!response.ok) throw Error()
+    products.value = await response.json()
+  } catch {
+    failed.value = true
+  } finally {
+    loading.value = false
+  }
+}
+void load()
 import '@fontsource-variable/dm-sans'
 import '@fontsource/fraunces/600.css'
 import './shop.css'
@@ -17,7 +35,7 @@ const saved = ref<number[]>([]),
   basket = ref(false)
 const count = computed(() => Object.values(cart.value).reduce((a, b) => a + b, 0))
 const visible = computed(() =>
-  products
+  products.value
     .filter(
       (p) =>
         (category.value === 'All drinks' || p.category === category.value) &&
@@ -156,13 +174,21 @@ function toggleSearch() {
             <Heart :size="16" :fill="saved.includes(p.id) ? '#e06954' : 'none'" />
           </button>
         </div>
-        <ProductCard :product="p" />
+        <ProductCard :product="p" /><Reviews
+          :id="p.id"
+          :name="p.name"
+          :score="p.score"
+          :reviews="p.reviews"
+          @saved="load"
+        />
         <button class="add" :aria-label="'Add ' + p.name" @click="change(p.id, 1)">
           <Plus :size="19" />
         </button>
       </article>
     </div>
-    <p v-if="!visible.length">No drinks here yet. Try another category or save a favorite.</p>
+    <p v-if="failed" role="alert">Couldn’t load drinks. <button @click="load">Try again</button></p>
+    <p v-else-if="loading && !products.length">Loading drinks…</p>
+    <p v-else-if="!visible.length">No drinks here yet. Try another category or save a favorite.</p>
   </main>
   <div v-if="basket" class="shade" @click.self="basket = false">
     <aside>

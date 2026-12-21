@@ -3,7 +3,21 @@ import type { Page } from 'playwright'
 export const project = {
   name: 'Grove Market',
   source: 'apps/storefront',
+  async ready(page: Page) {
+    await page.getByRole('button', { name: 'Add Helles Lager', exact: true }).waitFor()
+  },
   async check(page: Page) {
+    if (await page.getByRole('button', { name: 'Reviews for Helles Lager' }).count()) {
+      await page.getByRole('button', { name: 'Reviews for Helles Lager' }).click()
+      await page.getByRole('button', { name: '4 stars' }).click()
+      await page.getByRole('dialog').getByLabel('Your review').fill('Verification sample')
+      await page.getByRole('button', { name: 'Post review' }).click()
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+      await page.reload()
+      await page.getByRole('button', { name: 'Reviews for Helles Lager' }).click()
+      await page.getByText('Verification sample', { exact: false }).first().waitFor()
+      await page.getByRole('dialog').getByLabel('Close reviews').click()
+    }
     await page.getByRole('button', { name: 'Add Helles Lager', exact: true }).click()
     await page.getByRole('button', { name: 'Cart 1' }).waitFor()
     await page.getByLabel('Search products').click()

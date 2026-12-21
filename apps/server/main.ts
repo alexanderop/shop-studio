@@ -127,7 +127,7 @@ async function startPreview() {
     const root = join(dir, 'live-' + s.proposal)
     if (existsSync(root)) renameSync(root, root + '-previous-' + Date.now())
     renameSync(materialize(s.head), root)
-    live = await preview(root)
+    live = await preview(root, s.proposal)
     previewUrl = live.url
   } catch (e) {
     issue = String(e)
