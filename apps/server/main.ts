@@ -22,7 +22,16 @@ import {
   publish,
   changed,
 } from './git.ts'
-import { State, Command, invalidate, permitted, type Proposal } from '../../packages/core/proposal.ts'
+import {
+  versionsOf,
+  targetVersion,
+  recordVersion,
+  State,
+  Command,
+  invalidate,
+  permitted,
+  type Proposal,
+} from '../../packages/core/proposal.ts'
 import { rmSync, renameSync } from 'node:fs'
 const port = Number(process.env.STUDIO_PORT || 4177)
 const origin = 'http://127.0.0.1:' + port
@@ -71,6 +80,10 @@ function hasEvidence() {
 function snapshot() {
   return JSON.stringify({
     state: { ...s, session: undefined },
+    versions: versionsOf(s).map((v) => ({
+      ...v,
+      widths: [1440, 390].filter((w) => existsSync(shot(v.head, w))),
+    })),
     planning,
     requests,
     backend: !!live && existsSync(join(live.root, 'api/index.ts')),
@@ -170,11 +183,11 @@ async function execute(c: Command, abort: AbortController) {
       save()
       return
     }
-    if (c.action === 'prompt' || c.action === 'undo') {
+    const restoring = ['undo', 'redo', 'restore'].includes(c.action)
+    if (c.action === 'prompt' || restoring) {
       if (!live) throw Error('Preview unavailable. Reopen this proposal.')
-      const previous = s.history.at(-1)
-      if (c.action === 'undo') {
-        if (!previous) throw Error('No previous snapshot')
+      if (restoring) {
+        const previous = targetVersion(s, c)
         const restore = materialize(previous.head)
         try {
           syncTree(live.root, sources(restore))
@@ -194,17 +207,21 @@ async function execute(c: Command, abort: AbortController) {
       }
       if (abort.signal.aborted) throw Error('Cancelled')
       const head = apply(s, live.root)
-      if (head === s.head) {
+      if (head === s.head && !restoring) {
         s.phase = diff(s) ? 'review' : 'ready'
         s.activity = [...s.activity, 'No files changed']
         return
       }
-      s.history = c.action === 'undo' ? s.history.slice(0, -1) : [...s.history, { head: s.head }]
-      s.head = head
+      recordVersion(s, c, head)
+      if (restoring)
+        message(
+          'Restored “' +
+            versionsOf(s).find((v) => v.head === s.current)?.label +
+            '”. Database entries are unchanged.',
+        )
       s.phase = 'checking'
       if (!diff(s)) {
         s.phase = 'ready'
-        s.history = []
         s.activity = [...s.activity, 'Original files restored']
         message('Original files restored. There are no changes to apply.')
         return
@@ -306,6 +323,7 @@ async function handle(c: Command) {
   assertClean(s)
   if ((c.action === 'approve' || c.action === 'publish') && (!hasEvidence() || !diff(s)))
     throw Error('Review evidence missing or no changes. Verify this proposal again.')
+  if (['undo', 'redo', 'restore'].includes(c.action)) targetVersion(s, c)
   if (c.action === 'approve') {
     s.approved = s.head
     s.destination = destination()
@@ -326,7 +344,7 @@ async function handle(c: Command) {
     invalidate(s)
     s.phase = c.action === 'verify' ? 'checking' : 'editing'
     s.activity = [
-      c.action === 'undo'
+      ['undo', 'redo', 'restore'].includes(c.action)
         ? 'Restoring previous revision'
         : c.action === 'verify'
           ? 'Rechecking candidate'
@@ -371,7 +389,7 @@ http.on('request', async (req, res) => {
     }
     if (req.method !== 'GET') throw Error('Invalid method')
     const image = /^\/shot\/([a-f0-9]{40})-(390|1440)\.png$/.exec(path)
-    if (image && [s.base, s.verified].includes(image[1])) {
+    if (image && (s.verified === image[1] || versionsOf(s).some((v) => v.head === image[1]))) {
       res.setHeader('Content-Type', 'image/png')
       res.end(readFileSync(shot(image[1], Number(image[2]))))
       return

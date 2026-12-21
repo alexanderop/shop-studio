@@ -5,6 +5,8 @@ export const Action = S.Literals([
   'prompt',
   'cancel',
   'undo',
+  'redo',
+  'restore',
   'approve',
   'publish',
   'new',
@@ -42,6 +44,11 @@ export const State = S.Struct({
   verified: S.String,
   approved: S.String,
   history: S.Array(S.Struct({ head: S.String })),
+  future: S.optionalKey(S.Array(S.Struct({ head: S.String }))),
+  versions: S.optionalKey(
+    S.Array(S.Struct({ head: S.String, label: S.String, created: S.optionalKey(S.Number) })),
+  ),
+  current: S.optionalKey(S.String),
   session: S.optionalKey(S.String),
   pr: S.String,
   destination: S.String,
@@ -80,6 +87,10 @@ export function permitted(s: Proposal, action: Command['action']): boolean {
       )
     case 'new':
       return !['editing', 'checking', 'publishing', 'uncertain'].includes(s.phase)
+    case 'redo':
+      return !!s.future?.length && permitted(s, 'prompt')
+    case 'restore':
+      return permitted(s, 'prompt') && versionsOf(s).length > 1
     case 'undo':
       return s.history.length > 0 && permitted(s, 'prompt')
     case 'verify':
@@ -94,4 +105,48 @@ export function invalidate(s: Proposal) {
   s.approved = ''
   s.checks = []
   s.destination = ''
+}
+
+// Old proposals only saved a stack. Keep those stops available without guessing which
+// prompts produced them when an earlier run was cancelled or made no changes.
+export function versionsOf(s: Proposal) {
+  if (s.versions) return s.versions
+  const heads = [...new Set([s.base, ...s.history.map((item) => item.head), s.head])]
+  const prompts = s.messages.filter((m) => m.role === 'user')
+  return heads.map((head, i) => ({
+    head,
+    label:
+      i === 0
+        ? 'Original shop'
+        : prompts.length === 1 && heads.length === 2
+          ? prompts[0].text.slice(0, 120)
+          : 'Saved edit ' + i,
+    created: undefined,
+  }))
+}
+export function targetVersion(s: Proposal, c: Command) {
+  const id =
+    c.action === 'undo' ? s.history.at(-1)?.head : c.action === 'redo' ? s.future?.at(-1)?.head : c.text
+  const target = versionsOf(s).find((v) => v.head === id)
+  if (!target || target.head === (s.current ?? s.head))
+    throw Error('Choose a different version from this proposal.')
+  return target
+}
+export function recordVersion(s: Proposal, c: Command, head: string) {
+  const previous = { head: s.current ?? s.head }
+  const versions = versionsOf(s)
+  const target =
+    c.action === 'prompt'
+      ? { head, label: c.text.trim().slice(0, 120), created: Date.now() }
+      : targetVersion(s, c)
+  s.versions = c.action === 'prompt' ? [...versions, target] : versions
+  s.history = c.action === 'undo' ? s.history.slice(0, -1) : [...s.history, previous]
+  s.future =
+    c.action === 'undo'
+      ? [...(s.future ?? []), previous]
+      : c.action === 'redo'
+        ? (s.future?.slice(0, -1) ?? [])
+        : []
+  s.current = target.head
+  s.head = head
 }

@@ -12,7 +12,9 @@ pnpm exec playwright install chromium
 pnpm dev
 ```
 
-Open [Shop Studio](http://127.0.0.1:4177). Click **Select** and choose any visible element or describe a change directly. For example, ask for a dismissible welcome notice in a new Vue component. Use **Activity** to follow reads, edits and checks. Ask for a follow-up such as “Make it remember when I dismiss it.” Use **Review changes** to compare screenshots, read the full diff and approve that revision. Undo restores the previous source tree and resets Claude's session.
+Open [Shop Studio](http://127.0.0.1:4177). Click **Select** and choose any visible element or describe a change directly. For example, ask for a dismissible welcome notice in a new Vue component. Use **Activity** to follow reads, edits and checks. Ask for a follow-up such as “Make it remember when I dismiss it.” Use **Review changes** to compare screenshots, read the full diff and approve that revision. Use **Undo** and **Redo** above the composer to step through changes, even after reloading. **History** shows saved versions and any available desktop and mobile screenshots. Select a version and click **Restore this version**. Undo can reverse that restore. Editing after an undo clears Redo, while the earlier versions stay in History.
+
+Restoring code resets Claude's session and clears approval. The proposal database stays as it is. Restoring an older backend may require a compatible database schema.
 
 **Apply changes** records approval in this proposal. It leaves main alone. **Create draft PR** is a separate action requiring a GitHub origin, gh authentication and matching remote main. A lost create response enters reconciliation. No merge or deploy. A change to a proposal invalidates previous verification and approval. Opening an older proposal may require running the new checks again.
 

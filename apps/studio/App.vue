@@ -23,6 +23,7 @@ import {
   Clock3,
   PanelLeft,
   Undo2,
+  Redo2,
   Square,
   X,
   Check,
@@ -44,6 +45,7 @@ import '@fontsource-variable/inter'
 import './style.css'
 import AgentProgress from './AgentProgress.vue'
 type Snapshot = {
+  versions: { head: string; label: string; created?: number; widths: number[] }[]
   files: string[]
   project: { name: string; suggestions: { label: string; prompt: string }[] }
   proposals: { id: string; title: string | null; phase: string }[]
@@ -106,6 +108,16 @@ function connect() {
   }
 }
 onMounted(connect)
+const chosen = ref('')
+const historyWidth = ref(1440)
+const versions = computed(() => snapshot.value?.versions ?? [])
+const current = computed(() => s.value?.current ?? s.value?.head)
+const viewed = computed(() => versions.value.find((v) => v.head === chosen.value))
+function showVersions() {
+  chosen.value = current.value ?? ''
+  historyWidth.value = mode.value === 'Mobile' ? 390 : 1440
+  open('Version history')
+}
 const loaded = ref(false)
 const stalled = ref(false)
 const generation = computed(() => [s.value?.proposal, s.value?.head, reload.value].join('-'))
@@ -212,7 +224,7 @@ watch(
 watch(
   () => s.value?.head,
   (head, previous) => {
-    if (previous && head !== previous && dialog.value === 'Review') close()
+    if (previous && head !== previous && ['Review', 'Version history'].includes(dialog.value)) close()
   },
 )
 function scrollCapture(e: Event) {
@@ -234,7 +246,8 @@ async function act(action: Command['action'], proposal = '') {
     action: action === 'prompt' && plan.value ? 'plan' : action,
     version: s.value.version,
     id: crypto.randomUUID(),
-    text: action === 'new' ? proposal : text.value.trim(),
+    text:
+      action === 'new' || action === 'restore' ? proposal : action === 'prompt' ? text.value.trim() : '',
     selection: selected.value,
   }
   if (action === 'prompt' && !c.text) return
@@ -250,6 +263,11 @@ async function act(action: Command['action'], proposal = '') {
     if (action === 'prompt' || action === 'new') {
       if (text.value.trim() === c.text || action === 'new') text.value = ''
       selected.value = ''
+      tab.value = 'Assistant'
+    }
+    if (['undo', 'redo', 'restore'].includes(action)) {
+      selected.value = ''
+      inspecting.value = false
       tab.value = 'Assistant'
     }
     if (action === 'new') {
@@ -438,9 +456,28 @@ function suggest(value: string) {
         </div>
         <div class="bottom">
           <p class="err" v-if="error && !dialog">{{ error }}</p>
-          <button v-if="s.history.length && !locked && !finished" class="undo" @click="act('undo')">
-            <Undo2 :size="14" /> Undo last edit
-          </button>
+          <div v-if="versions.length > 1" class="revisionBar row">
+            <button
+              aria-label="Undo last edit"
+              title="Undo last edit"
+              :disabled="locked || finished || !s.history.length"
+              @click="act('undo')"
+            >
+              <Undo2 :size="15" />Undo
+            </button>
+            <button
+              aria-label="Redo last edit"
+              title="Redo last edit"
+              :disabled="locked || finished || !s.future?.length"
+              @click="act('redo')"
+            >
+              <Redo2 :size="15" />Redo
+            </button>
+            <div class="end" />
+            <button aria-label="Version history" @click="showVersions">
+              <History :size="15" />History <span class="count">{{ versions.length }}</span>
+            </button>
+          </div>
           <div class="composer">
             <button v-if="picked" class="chip" @click="selected = ''">
               <MousePointerSquareDashed :size="14" /> {{ picked.slice(0, 32) }} <X :size="13" />
@@ -561,7 +598,11 @@ function suggest(value: string) {
         </div>
       </section>
     </div>
-    <dialog ref="modal" @close="dialog = ''" :class="{ review: dialog === 'Review' }">
+    <dialog
+      ref="modal"
+      @close="dialog = ''"
+      :class="{ review: dialog === 'Review', versions: dialog === 'Version history' }"
+    >
       <div class="row">
         <h2>{{ dialog === 'Review' ? 'Review changes' : dialog }}</h2>
         <span class="end" /><button aria-label="Close dialog" @click="close"><X :size="19" /></button>
@@ -611,6 +652,61 @@ function suggest(value: string) {
           Start new proposal
         </button></template
       >
+      <template v-if="dialog === 'Version history' && viewed">
+        <p>Every edit is saved here. Preview a version before restoring it.</p>
+        <div class="historyLayout">
+          <div class="historyList" aria-label="Saved versions">
+            <button
+              v-for="(v, i) in [...versions].reverse()"
+              :key="v.head"
+              :aria-pressed="chosen === v.head"
+              @click="chosen = v.head"
+            >
+              <small>Version {{ versions.length - i }} <b v-if="v.head === current">Current</b></small>
+              <span>{{ v.label }}</span>
+              <time v-if="v.created">{{
+                new Date(v.created).toLocaleString(undefined, {
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                })
+              }}</time>
+            </button>
+          </div>
+          <div class="versionPreview">
+            <div class="row">
+              <strong>Saved preview</strong><span class="end" />
+              <button
+                v-for="w in [1440, 390]"
+                :class="{ active: historyWidth === w }"
+                @click="historyWidth = w"
+              >
+                {{ w === 390 ? 'Mobile' : 'Desktop' }}
+              </button>
+            </div>
+            <div class="capture">
+              <img
+                v-if="viewed.widths.includes(historyWidth)"
+                :src="'/shot/' + viewed.head + '-' + historyWidth + '.png'"
+                :style="{ maxWidth: historyWidth + 'px' }"
+                :alt="'Saved preview of ' + viewed.label"
+                @load="scrollCapture"
+              />
+              <p v-else>No screenshot was saved for this version at this size.</p>
+            </div>
+            <p>
+              Restoring changes the shop code and clears approval. Reviews and other database entries
+              stay as they are. You can undo a restore.
+            </p>
+            <button
+              class="primary"
+              :disabled="locked || finished || chosen === current"
+              @click="act('restore', chosen)"
+            >
+              {{ chosen === current ? 'Current version' : 'Restore this version' }}
+            </button>
+          </div>
+        </div>
+      </template>
       <template v-if="dialog === 'Review'">
         <p v-if="!snapshot.patch">
           {{
