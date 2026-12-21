@@ -8,8 +8,8 @@ import { Effect, Schema as S } from 'effect'
 import { build } from 'vite'
 import { library, designErrors, instructions, settings, saveSettings } from './design.ts'
 import type { Library } from '../../packages/core/design.ts'
-import { edit } from './claude.ts'
-import { verify, shot } from './check.ts'
+import { edit, MissingConversation, type Steer } from './claude.ts'
+import { verify, shot, CheckFailure } from './check.ts'
 import { preview, type RequestLog } from './preview.ts'
 import { project } from '../../studio.config.ts'
 import { syncTree, sources } from './files.ts'
@@ -28,11 +28,17 @@ import {
   versionsOf,
   targetVersion,
   recordVersion,
+  amendVersion,
+  rememberThread,
+  threadOf,
+  setThread,
+  queueLimit,
   State,
   Command,
   invalidate,
   permitted,
   type Proposal,
+  type Thread,
 } from '../../packages/core/proposal.ts'
 import { rmSync, renameSync } from 'node:fs'
 const port = Number(process.env.STUDIO_PORT || 4177)
@@ -69,6 +75,9 @@ let switching = false,
   planning = false
 let requests: RequestLog[] = []
 let controller: AbortController | undefined
+// How to message the running Claude, and the version its run started at.
+let steer: Steer | undefined
+let started = 0
 let live: Awaited<ReturnType<typeof preview>> | undefined
 let design: Library | undefined
 let previewUrl = ''
@@ -82,9 +91,10 @@ function hasEvidence() {
 }
 function snapshot() {
   return JSON.stringify({
-    state: { ...s, session: undefined },
+    state: { ...s, session: undefined, thread: undefined, versions: undefined },
     versions: versionsOf(s).map((v) => ({
       ...v,
+      thread: undefined,
       widths: [1440, 390].filter((w) => existsSync(shot(v.head, w))),
     })),
     planning,
@@ -166,7 +176,6 @@ async function startPreview() {
   notify()
 }
 if (['editing', 'checking', 'publishing'].includes(s.phase)) {
-  delete s.session
   s.phase = s.phase === 'publishing' ? 'uncertain' : 'interrupted'
   message(
     'Studio stopped during an operation. Check the saved work before continuing. Nothing was replayed.',
@@ -176,7 +185,74 @@ if (['editing', 'checking', 'publishing'].includes(s.phase)) {
 await build({ root: resolve('apps/studio'), logLevel: 'error' })
 save()
 await startPreview()
-async function execute(c: Command, abort: AbortController) {
+function spend(cost: number) {
+  s.spent = (s.spent ?? 0) + cost
+}
+async function check() {
+  assertClean(s)
+  s.checks = []
+  progress('Checking an isolated copy in Chromium')
+  await verify(s, (t) => {
+    s.checks = [...s.checks, t]
+    progress(t)
+  })
+  assertClean(s)
+  s.verified = s.head
+}
+// One request to Claude, plus one correction if it breaks the design system rules.
+async function ask(
+  c: Command,
+  request: string,
+  thread: Thread | undefined,
+  before: ReturnType<typeof sources>,
+  target: { root: string; url: string },
+  abort: AbortController,
+  onCost: (cost: number) => void,
+) {
+  const editing = c.action === 'library'
+  const run = (request: string, thread?: Thread) =>
+    Effect.runPromise(
+      Effect.scoped(
+        edit({
+          request,
+          selection: c.selection,
+          cwd: target.root,
+          url: target.url,
+          thread,
+          signal: abort.signal,
+          progress,
+          onCost,
+          onSteer: (send) => (steer = send),
+          designContext: instructions(design, editing),
+        }),
+      ),
+    )
+  for (let attempt = 0; ; attempt++) {
+    const reply = await run(request, thread).catch((e) => {
+      if (!(e instanceof MissingConversation)) throw e
+      progress('Earlier conversation unavailable · starting a new one')
+      return run(request)
+    })
+    if (abort.signal.aborted) throw Error('Cancelled')
+    const problems = designErrors(before, sources(target.root), editing)
+    if (!problems.length) return reply
+    if (attempt) throw Error(problems.join('\n'))
+    thread = reply.thread
+    progress('Correcting design system violations')
+    request =
+      'Fix these design system violations for the same request. Preserve correct changes.\n' +
+      problems.join('\n')
+  }
+}
+type Evidence = Pick<Proposal, 'verified' | 'checks'>
+async function execute(c: Command, abort: AbortController, evidence: Evidence) {
+  let cost = 0
+  let fixing = false
+  let finished = false
+  const onCost = (added: number) => {
+    cost += added
+    spend(added)
+  }
   try {
     if (c.action === 'publish') {
       s.pr = publish(
@@ -190,6 +266,8 @@ async function execute(c: Command, abort: AbortController) {
       return
     }
     const restoring = ['undo', 'redo', 'restore'].includes(c.action)
+    let thread = c.action === 'prompt' ? threadOf(s) : undefined
+    let before: ReturnType<typeof sources> | undefined
     if (['prompt', 'design', 'library'].includes(c.action) || restoring) {
       if (!live) throw Error('Preview unavailable. Reopen this proposal.')
       if (restoring) {
@@ -200,66 +278,37 @@ async function execute(c: Command, abort: AbortController) {
         } finally {
           rmSync(restore, { recursive: true, force: true })
         }
-        delete s.session
+      } else if (c.action === 'design') {
+        if (!design) throw Error('No design system')
+        progress('Updating shared tokens and guidelines')
+        saveSettings(live.root, design, c.text)
       } else {
         const baseline = materialize(s.head)
         try {
-          const before = sources(baseline)
-          const editing = c.action !== 'prompt'
-          if (c.action === 'design') {
-            if (!design) throw Error('No design system')
-            progress('Updating shared tokens and guidelines')
-            saveSettings(live.root, design, c.text)
-            delete s.session
-          } else {
-            let request = c.text
-            let session = editing ? undefined : s.session
-            for (let attempt = 0; attempt < 2; attempt++) {
-              const reply = await Effect.runPromise(
-                Effect.scoped(
-                  edit(
-                    request,
-                    c.selection,
-                    live.root,
-                    live.url,
-                    session,
-                    abort.signal,
-                    progress,
-                    false,
-                    instructions(design, editing),
-                  ),
-                ),
-              )
-              if (abort.signal.aborted) throw Error('Cancelled')
-              session = reply.session
-              const problems = designErrors(before, sources(live.root), editing)
-              if (!problems.length) {
-                if (editing) delete s.session
-                else s.session = session
-                message(reply.summary)
-                break
-              }
-              if (attempt) throw Error(problems.join('\n'))
-              progress('Correcting design system violations')
-              request =
-                'Fix these design system violations for the same request. Preserve correct changes.\n' +
-                problems.join('\n')
-            }
-          }
+          before = sources(baseline)
         } finally {
           rmSync(baseline, { recursive: true, force: true })
         }
+        const reply = await ask(c, c.text, thread, before, live, abort, onCost)
+        thread = reply.thread
+        if (reply.question) s.question = reply.question
+        message(reply.question?.question ?? reply.summary)
       }
       if (abort.signal.aborted) throw Error('Cancelled')
       const nextDesign = library(sources(live.root))
       const head = apply(s, live.root)
       if (head === s.head && !restoring) {
+        if (c.action === 'prompt' && thread) rememberThread(s, thread)
+        if (evidence.verified === s.head) Object.assign(s, evidence)
         s.phase = diff(s) ? 'review' : 'ready'
         s.activity = [...s.activity, 'No files changed']
+        finished = !s.question
         return
       }
       design = nextDesign
-      recordVersion(s, c, head)
+      // A shared component edit runs on its own. Start the shop conversation again afterwards.
+      if (!restoring) setThread(s, c.action === 'prompt' ? thread : undefined)
+      recordVersion(s, c, head, cost)
       if (restoring)
         message(
           'Restored “' +
@@ -271,39 +320,78 @@ async function execute(c: Command, abort: AbortController) {
         s.phase = 'ready'
         s.activity = [...s.activity, 'Original files restored']
         message('Original files restored. There are no changes to apply.')
+        finished = true
         return
       }
       progress('Committed source changes · ' + head.slice(0, 7))
     }
-    assertClean(s)
-    progress('Checking an isolated copy in Chromium')
-    await verify(s, (t) => {
-      s.checks = [...s.checks, t]
-      progress(t)
-    })
-    assertClean(s)
-    s.verified = s.head
+    try {
+      await check()
+    } catch (failure) {
+      if (!(failure instanceof CheckFailure) || !before || !live) throw failure
+      fixing = true
+      s.phase = 'editing'
+      progress('Fixing failed checks')
+      const reply = await ask(
+        c,
+        'Studio checked your change in a separate browser and it failed. Fix the cause and keep the requested change. Do not ask a question. Result:\n' +
+          failure.message.slice(0, 3500),
+        thread,
+        before,
+        live,
+        abort,
+        onCost,
+      )
+      if (abort.signal.aborted) throw Error('Cancelled')
+      const nextDesign = library(sources(live.root))
+      const head = apply(s, live.root)
+      if (c.action === 'prompt') setThread(s, reply.thread)
+      message(reply.summary)
+      s.phase = 'checking'
+      if (head === s.head) throw failure
+      design = nextDesign
+      amendVersion(s, head, cost)
+      progress('Committed fix · ' + head.slice(0, 7))
+      await check()
+    }
     s.phase = 'review'
     message(
       'Desktop and mobile checks passed. Review the screenshots and source changes before applying.',
     )
+    finished = !s.question
   } catch (error) {
-    if (s.phase === 'editing') {
-      delete s.session
-      await startPreview()
-    }
+    // The conversation is still the one from the last saved version, so there is nothing to reset.
+    if (s.phase === 'editing') await startPreview()
     if (c.action === 'publish') s.phase = 'uncertain'
-    else s.phase = s.phase === 'checking' ? 'review' : 'interrupted'
+    else s.phase = s.phase === 'checking' || fixing ? 'review' : 'interrupted'
     const detail = error instanceof Error ? error.message : String(error)
     message(
-      abort.signal.aborted ? 'Cancelled. The previous revision is preserved.' : detail.slice(0, 700),
+      abort.signal.aborted
+        ? 'Cancelled. The previous revision is preserved.'
+        : (fixing ? 'Checks still fail after one automatic fix. ' : '') + detail.slice(0, 700),
       'error',
     )
   } finally {
     controller = undefined
     if (c.action !== 'publish') save()
     else if (s.phase === 'uncertain') save()
+    // Waiting messages only follow a run that worked. Otherwise the user decides.
+    if (finished) next()
   }
+}
+function next() {
+  const item = s.queue?.[0]
+  if (!item) return
+  handle({
+    action: 'prompt',
+    id: 'queue-' + item.id,
+    version: s.version,
+    text: item.text,
+    selection: item.selection,
+  }).catch((e) => {
+    message(e instanceof Error ? e.message : String(e), 'error')
+    save()
+  })
 }
 async function handle(c: Command) {
   const known = db.prepare('SELECT body FROM receipts WHERE id=?').get(c.id)
@@ -311,9 +399,15 @@ async function handle(c: Command) {
     if (known.body !== JSON.stringify(c)) throw Error('Request ID conflict')
     return
   }
+  // Progress keeps raising the version, so these only have to belong to the current run.
+  const during =
+    !!controller &&
+    ['cancel', 'steer', 'unqueue'].includes(c.action) &&
+    c.version >= started &&
+    c.version <= s.version
   if (
     switching ||
-    c.version !== s.version ||
+    (c.version !== s.version && !during) ||
     (planning ? c.action !== 'cancel' : !permitted(s, c.action))
   )
     throw Error('The proposal changed. Please check the latest state.')
@@ -326,19 +420,20 @@ async function handle(c: Command) {
     message(c.text, 'user')
     s.activity = ['Planning · reading a copy of the source']
     save(c)
+    started = s.version
     void Effect.runPromise(
       Effect.scoped(
-        edit(
-          c.text,
-          c.selection,
-          root,
-          '',
-          undefined,
-          abort.signal,
+        edit({
+          request: c.text,
+          selection: c.selection,
+          cwd: root,
+          url: '',
+          signal: abort.signal,
           progress,
-          true,
-          instructions(design),
-        ),
+          onCost: spend,
+          plan: true,
+          designContext: instructions(design),
+        }),
       ),
     )
       .then((reply) =>
@@ -379,6 +474,26 @@ async function handle(c: Command) {
     save(c)
     return
   }
+  if (c.action === 'unqueue') {
+    if (!s.queue?.some((item) => item.id === c.text)) throw Error('That message was already sent.')
+    s.queue = s.queue.filter((item) => item.id !== c.text)
+    save(c)
+    return
+  }
+  if (c.action === 'steer') {
+    if (!c.text.trim()) throw Error('Invalid request')
+    if ((s.queue?.length ?? 0) >= queueLimit) throw Error('Too many waiting messages. Remove one first.')
+    // Save it as waiting first. Reaching Claude only moves it, so a crash never loses it.
+    s.queue = [...(s.queue ?? []), { id: c.id, text: c.text, selection: c.selection }]
+    save(c)
+    if (steer?.(c.text, c.selection)) {
+      s.queue = s.queue.filter((item) => item.id !== c.id)
+      message(c.text, 'user')
+      progress('Message added to this change')
+    }
+    return
+  }
+  let evidence: Evidence = { verified: '', checks: [] }
   assertClean(s)
   if ((c.action === 'approve' || c.action === 'publish') && (!hasEvidence() || !diff(s)))
     throw Error('Review evidence missing or no changes. Verify this proposal again.')
@@ -411,6 +526,10 @@ async function handle(c: Command) {
         'user',
       )
     }
+    if (c.action !== 'verify') delete s.question
+    // A queued message leaves the queue in the same save that starts it.
+    if (s.queue) s.queue = s.queue.filter((item) => 'queue-' + item.id !== c.id)
+    evidence = { verified: s.verified, checks: s.checks }
     invalidate(s)
     s.phase = c.action === 'verify' ? 'checking' : 'editing'
     s.activity = [
@@ -424,7 +543,8 @@ async function handle(c: Command) {
   const abort = new AbortController()
   controller = abort
   save(c)
-  setImmediate(() => void execute(c, abort))
+  started = s.version
+  setImmediate(() => void execute(c, abort, evidence))
 }
 http.on('upgrade', (req, socket, head) => {
   if (

@@ -48,7 +48,7 @@ import type { Library } from '../../packages/core/design'
 import AgentProgress from './AgentProgress.vue'
 type Snapshot = {
   design?: Library
-  versions: { head: string; label: string; created?: number; widths: number[] }[]
+  versions: { head: string; label: string; created?: number; cost?: number; widths: number[] }[]
   files: string[]
   project: { name: string; suggestions: { label: string; prompt: string }[] }
   proposals: { id: string; title: string | null; phase: string }[]
@@ -149,6 +149,37 @@ const locked = computed(
     snapshot.value?.planning ||
     !online.value,
 )
+// Claude or the checks are running, and can take another message.
+const busy = computed(() => ['editing', 'checking'].includes(s.value?.phase || ''))
+const sendable = computed(
+  () =>
+    !!text.value.trim() &&
+    !finished.value &&
+    (busy.value ? !plan.value && online.value && !sending.value : !locked.value),
+)
+const placeholder = computed(() => {
+  if (plan.value) return 'Ask for a plan…'
+  if (s.value?.phase === 'checking') return 'Describe the next change…'
+  return busy.value ? 'Add to this change…' : 'Describe a change…'
+})
+const hint = computed(() => {
+  if (plan.value) return 'Read-only · no edits'
+  if (s.value?.phase === 'checking') return 'Sent after the checks finish'
+  if (busy.value) return 'Added after Claude’s current step'
+  return picked.value ? 'Selection attached' : 'Enter to send ↵'
+})
+function submit() {
+  if (sendable.value) act(busy.value ? 'steer' : 'prompt')
+}
+async function editQueued(item: { id: string; text: string; selection: string }) {
+  if (!(await act('unqueue', item.id))) return
+  text.value = [item.text, text.value].filter((part) => part.trim()).join('\n')
+  selected.value ||= item.selection
+  prompt.value?.focus()
+}
+function money(value: number) {
+  return value < 0.01 ? '<$0.01' : '$' + value.toFixed(2)
+}
 const finished = computed(() => ['published', 'uncertain'].includes(s.value?.phase || ''))
 const suggestions = computed(() =>
   (snapshot.value?.project.suggestions ?? []).map((item, i) => ({
@@ -248,20 +279,17 @@ function close() {
   modal.value?.close()
   dialog.value = ''
 }
-async function act(action: Command['action'], proposal = '') {
-  if (!s.value || sending.value || !online.value) return
+async function act(action: Command['action'], value = '') {
+  if (!s.value || sending.value || !online.value) return false
+  const composed = ['prompt', 'steer'].includes(action) && !value
   const c: Command = {
-    action: action === 'prompt' && plan.value ? 'plan' : action,
+    action: action === 'prompt' && plan.value && composed ? 'plan' : action,
     version: s.value.version,
     id: crypto.randomUUID(),
-    text: ['new', 'restore', 'library', 'design'].includes(action)
-      ? proposal
-      : action === 'prompt'
-        ? text.value.trim()
-        : '',
-    selection: action === 'prompt' ? selected.value : '',
+    text: composed ? text.value.trim() : value,
+    selection: composed ? selected.value : '',
   }
-  if (action === 'prompt' && !c.text) return
+  if (composed && !c.text) return false
   error.value = ''
   sending.value = true
   try {
@@ -271,7 +299,7 @@ async function act(action: Command['action'], proposal = '') {
       body: JSON.stringify(c),
     })
     if (!result.ok) throw Error(await result.text())
-    if (action === 'prompt' || action === 'new') {
+    if (composed || action === 'new') {
       if (text.value.trim() === c.text || action === 'new') text.value = ''
       selected.value = ''
       tab.value = 'Assistant'
@@ -286,8 +314,10 @@ async function act(action: Command['action'], proposal = '') {
       inspecting.value = false
     }
     close()
+    return true
   } catch (e) {
     error.value = String(e)
+    return false
   } finally {
     sending.value = false
   }
@@ -445,6 +475,23 @@ function suggest(value: string) {
                 <Hammer :size="14" />Use plan in Build
               </button>
             </div>
+            <div
+              v-if="s.question && !finished"
+              class="answers"
+              role="group"
+              :aria-label="s.question.question"
+            >
+              <button
+                v-for="option in s.question.options"
+                :key="option"
+                class="border"
+                :disabled="locked"
+                @click="act('prompt', option)"
+              >
+                {{ option }}<CornerDownLeft :size="14" />
+              </button>
+              <small>Or type your own answer below.</small>
+            </div>
             <AgentProgress
               v-if="s.activity.length"
               :key="s.proposal"
@@ -475,6 +522,22 @@ function suggest(value: string) {
         </div>
         <div class="bottom">
           <p class="err" v-if="error && !dialog">{{ error }}</p>
+          <ul v-if="s.queue?.length" class="queue" aria-label="Waiting messages">
+            <li v-for="item in s.queue" :key="item.id">
+              <Clock3 :size="14" />
+              <span
+                >{{ item.text }}<small>{{ busy ? 'Up next' : 'Not sent' }}</small></span
+              >
+              <button
+                :aria-label="'Move back to composer: ' + item.text"
+                title="Move back to composer"
+                :disabled="sending || !online"
+                @click="editQueued(item)"
+              >
+                <Undo2 :size="14" />
+              </button>
+            </li>
+          </ul>
           <div v-if="versions.length > 1" class="revisionBar row">
             <button
               aria-label="Undo last edit"
@@ -504,10 +567,10 @@ function suggest(value: string) {
             <textarea
               ref="prompt"
               aria-label="Describe a change"
-              :placeholder="plan ? 'Ask for a plan…' : 'Describe a change…'"
+              :placeholder="placeholder"
               v-model="text"
               maxlength="2500"
-              @keydown.enter.exact.prevent="!locked && !finished && act('prompt')"
+              @keydown.enter.exact.prevent="submit"
               :disabled="finished"
             ></textarea>
             <div class="row">
@@ -525,20 +588,22 @@ function suggest(value: string) {
                 <Square :size="14" fill="white" />
               </button>
               <button
-                v-else
-                aria-label="Send request"
+                v-if="!snapshot.planning && (s.phase !== 'editing' || text.trim())"
+                :aria-label="busy ? 'Send while working' : 'Send request'"
                 class="send"
-                :disabled="!text.trim() || locked || finished"
-                @click="act('prompt')"
+                :disabled="!sendable"
+                @click="submit"
               >
                 <ArrowUp :size="19" />
               </button>
             </div>
           </div>
           <div class="foot">
-            <span class="claude">✳</span>Claude Code<span class="end"></span
-            ><span v-if="plan">Read-only · no edits</span
-            ><span v-else-if="picked">Selection attached</span><span v-else>Enter to send ↵</span>
+            <span class="claude">✳</span>Claude Code<span
+              v-if="s.spent"
+              title="What Claude Code reports for this proposal at API prices. Cancelled runs are not included."
+              >· {{ money(s.spent) }}</span
+            ><span class="end"></span><span>{{ hint }}</span>
           </div>
         </div>
       </aside>
@@ -704,12 +769,14 @@ function suggest(value: string) {
             >
               <small>Version {{ versions.length - i }} <b v-if="v.head === current">Current</b></small>
               <span>{{ v.label }}</span>
-              <time v-if="v.created">{{
-                new Date(v.created).toLocaleString(undefined, {
-                  dateStyle: 'medium',
-                  timeStyle: 'short',
-                })
-              }}</time>
+              <time v-if="v.created"
+                >{{
+                  new Date(v.created).toLocaleString(undefined, {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  })
+                }}<template v-if="v.cost"> · {{ money(v.cost) }}</template></time
+              >
             </button>
           </div>
           <div class="versionPreview">

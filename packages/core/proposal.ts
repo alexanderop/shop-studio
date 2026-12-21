@@ -13,7 +13,23 @@ export const Action = S.Literals([
   'publish',
   'new',
   'verify',
+  'steer',
+  'unqueue',
 ])
+// A Claude conversation. The CLI reports the cost of the whole conversation, so keep the total
+// reached so far to work out what the next run adds.
+export const Thread = S.Struct({ id: S.String, cost: S.optionalKey(S.Number) })
+export type Thread = typeof Thread.Type
+export const Question = S.Struct({
+  question: S.String.check(S.isMinLength(1), S.isMaxLength(400)),
+  options: S.Array(S.String.check(S.isMinLength(1), S.isMaxLength(120))).check(
+    S.isMinLength(2),
+    S.isMaxLength(4),
+  ),
+})
+export type Question = typeof Question.Type
+export const Queued = S.Struct({ id: S.String, text: S.String, selection: S.String })
+export const queueLimit = 5
 export const Command = S.Struct({
   action: Action,
   version: S.Int,
@@ -48,10 +64,23 @@ export const State = S.Struct({
   history: S.Array(S.Struct({ head: S.String })),
   future: S.optionalKey(S.Array(S.Struct({ head: S.String }))),
   versions: S.optionalKey(
-    S.Array(S.Struct({ head: S.String, label: S.String, created: S.optionalKey(S.Number) })),
+    S.Array(
+      S.Struct({
+        head: S.String,
+        label: S.String,
+        created: S.optionalKey(S.Number),
+        thread: S.optionalKey(Thread),
+        cost: S.optionalKey(S.Number),
+      }),
+    ),
   ),
   current: S.optionalKey(S.String),
+  // Older proposals saved only an ID. threadOf reads both.
   session: S.optionalKey(S.String),
+  thread: S.optionalKey(Thread),
+  spent: S.optionalKey(S.Number),
+  queue: S.optionalKey(S.Array(Queued)),
+  question: S.optionalKey(Question),
   pr: S.String,
   destination: S.String,
 })
@@ -78,6 +107,10 @@ export function permitted(s: Proposal, action: Command['action']): boolean {
   switch (action) {
     case 'cancel':
       return s.phase === 'editing'
+    case 'steer':
+      return ['editing', 'checking'].includes(s.phase)
+    case 'unqueue':
+      return !!s.queue?.length
     case 'approve':
       return s.phase === 'review' && s.head !== s.base && s.verified === s.head
     case 'publish':
@@ -113,7 +146,7 @@ export function invalidate(s: Proposal) {
 
 // Old proposals only saved a stack. Keep those stops available without guessing which
 // prompts produced them when an earlier run was cancelled or made no changes.
-export function versionsOf(s: Proposal) {
+export function versionsOf(s: Proposal): NonNullable<Proposal['versions']> {
   if (s.versions) return s.versions
   const heads = [...new Set([s.base, ...s.history.map((item) => item.head), s.head])]
   const prompts = s.messages.filter((m) => m.role === 'user')
@@ -125,7 +158,6 @@ export function versionsOf(s: Proposal) {
         : prompts.length === 1 && heads.length === 2
           ? prompts[0].text.slice(0, 120)
           : 'Saved edit ' + i,
-    created: undefined,
   }))
 }
 export function targetVersion(s: Proposal, c: Command) {
@@ -136,7 +168,31 @@ export function targetVersion(s: Proposal, c: Command) {
     throw Error('Choose a different version from this proposal.')
   return target
 }
-export function recordVersion(s: Proposal, c: Command, head: string) {
+export function threadOf(s: Proposal): Thread | undefined {
+  return s.thread ?? (s.session ? { id: s.session } : undefined)
+}
+export function setThread(s: Proposal, thread: Thread | undefined) {
+  delete s.session
+  if (thread) s.thread = thread
+  else delete s.thread
+}
+function updateCurrent(s: Proposal, change: Partial<NonNullable<Proposal['versions']>[number]>) {
+  const current = s.current ?? s.head
+  s.versions = versionsOf(s).map((v) => (v.head === current ? { ...v, ...change } : v))
+}
+// Remember a reply that changed no files, so undoing back to this version keeps it.
+export function rememberThread(s: Proposal, thread: Thread) {
+  setThread(s, thread)
+  updateCurrent(s, { thread })
+}
+// An automatic fix belongs to the request that needed it. Replace that version, don't add one.
+export function amendVersion(s: Proposal, head: string, cost: number) {
+  const { thread } = s
+  updateCurrent(s, { head, ...(thread ? { thread } : {}), ...(cost ? { cost } : {}) })
+  s.current = head
+  s.head = head
+}
+export function recordVersion(s: Proposal, c: Command, head: string, cost = 0) {
   const previous = { head: s.current ?? s.head }
   const versions = versionsOf(s)
   const target = ['prompt', 'library', 'design'].includes(c.action)
@@ -145,8 +201,12 @@ export function recordVersion(s: Proposal, c: Command, head: string) {
         label:
           c.action === 'design' ? 'Update design tokens and guidelines' : c.text.trim().slice(0, 120),
         created: Date.now(),
+        ...(s.thread ? { thread: s.thread } : {}),
+        ...(cost ? { cost } : {}),
       }
     : targetVersion(s, c)
+  // Going back to a version also goes back to what Claude knew at that point.
+  if (!['prompt', 'library', 'design'].includes(c.action)) setThread(s, target.thread)
   s.versions = ['prompt', 'library', 'design'].includes(c.action) ? [...versions, target] : versions
   s.history = c.action === 'undo' ? s.history.slice(0, -1) : [...s.history, previous]
   s.future =

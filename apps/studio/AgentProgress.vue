@@ -6,7 +6,13 @@ const props = defineProps<{ state: Proposal; planning: boolean; online: boolean 
 const expanded = ref(false)
 const log = ref<HTMLElement>()
 const running = computed(() => props.planning || ['editing', 'checking'].includes(props.state.phase))
-const last = computed(() => props.state.activity.at(-1) ?? '')
+// Connecting says less than the reason for it when Claude comes back to fix something.
+const last = computed(() => {
+  const [before, line] = [props.state.activity.at(-2), props.state.activity.at(-1) ?? '']
+  return line === 'Claude Code connected' && before && /^(Fixing|Correcting)/.test(before)
+    ? before
+    : line
+})
 const failed = computed(
   () =>
     !running.value &&
@@ -17,6 +23,9 @@ const failed = computed(
 const actions: Record<string, string> = {
   'Updating shared tokens and guidelines': 'Applying design settings',
   'Correcting design system violations': 'Fixing design inconsistencies',
+  'Fixing failed checks': 'Fixing what the checks found',
+  'Message added to this change': 'Reading your message',
+  'Studio · ask': 'Preparing a question',
   'Design tokens and component reuse checked': 'Checking TypeScript',
   'Opening project sources': 'Opening your shop',
   'Claude Code connected': 'Understanding your request',
@@ -41,7 +50,7 @@ const title = computed(() => {
   if (!props.online) return 'Waiting to reconnect'
   if (running.value) {
     if (last.value.includes(' · design-system/')) return 'Working on shared components'
-    if (last.value.startsWith('Committed source')) return 'Preparing the updated preview'
+    if (last.value.startsWith('Committed')) return 'Preparing the updated preview'
     return (
       actions[last.value] ??
       actions[last.value.split(' · ')[0]] ??
@@ -49,6 +58,7 @@ const title = computed(() => {
     )
   }
   if (failed.value) return 'Needs attention'
+  if (s.question) return 'Waiting for your answer'
   if (s.messages.at(-1)?.role === 'plan') return 'Plan ready'
   if (s.messages.at(-1)?.text === 'Planning cancelled.') return 'Planning cancelled'
   if (last.value === 'No files changed' || last.value === 'Original files restored') return last.value

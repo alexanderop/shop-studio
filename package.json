@@ -7,7 +7,8 @@
     "test": "vitest run",
     "check": "vue-tsc --noEmit",
     "build": "vite build apps/studio && vite build apps/storefront",
-    "journey": "node tests/journey.ts"
+    "journey": "node tests/journey.ts",
+    "journey:agent": "node tests/agent.ts"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",

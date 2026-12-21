@@ -9,6 +9,8 @@ import { dir, materialize, changed, validatePaths } from './git.ts'
 import { preview } from './preview.ts'
 import type { Proposal } from '../../packages/core/proposal.ts'
 import { project } from '../../studio.config.ts'
+// The candidate itself failed, as opposed to Studio failing to check it. Claude can fix these.
+export class CheckFailure extends Error {}
 export const shot = (head: string, width: number) => join(dir, head + '-' + width + '.png')
 export async function verify(s: Proposal, progress: (msg: string) => void) {
   validatePaths(changed(s))
@@ -94,6 +96,9 @@ export async function verify(s: Proposal, progress: (msg: string) => void) {
             await server.close()
           }
         }
+      } catch (e) {
+        if (head === s.base) throw e
+        throw new CheckFailure(e instanceof Error ? e.message : String(e))
       } finally {
         rmSync(root, { recursive: true, force: true })
       }

@@ -6,9 +6,30 @@ import { chromium } from 'playwright'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { Schema as S } from 'effect'
+import { Question } from '../../packages/core/proposal.ts'
 const url = process.argv[2]
 if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) throw Error('Missing local preview')
 const tools = [
+  {
+    name: 'ask',
+    description:
+      'Ask the user one question with 2 to 4 short answers to pick from. Use only when the request is ambiguous and a wrong guess would waste their time. Call it before changing any file, then end your turn. The answer arrives as the next message.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', maxLength: 400 },
+        options: {
+          type: 'array',
+          minItems: 2,
+          maxItems: 4,
+          items: { type: 'string', maxLength: 120 },
+        },
+      },
+      required: ['question', 'options'],
+      additionalProperties: false,
+    },
+  },
   {
     name: 'api',
     description: 'Test a local /api/ route. Writes affect only this proposal database.',
@@ -54,6 +75,14 @@ const tools = [
   },
 ]
 async function call(name: string, args: unknown) {
+  // Studio reads the question from the tool call itself. Ending the turn means nothing has to
+  // stay running while the user thinks, and a restart loses nothing.
+  if (name === 'ask') {
+    if (!S.is(Question)(args)) throw Error('Provide a question and 2 to 4 short options')
+    return [
+      { type: 'text', text: 'The user can see the question. End your turn now. Do not change files.' },
+    ]
+  }
   if (name === 'api') {
     if (!args || typeof args !== 'object' || !('path' in args) || typeof args.path !== 'string')
       throw Error('Missing API path')

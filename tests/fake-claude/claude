@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+// Stands in for the Claude CLI in tests/agent.ts. Speaks the same stream, edits real files.
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { randomUUID } from 'node:crypto'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+const log = join(dirname(fileURLToPath(import.meta.url)), '../../.studio/fake-claude.jsonl')
+const args = process.argv.slice(2)
+const resumed = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : undefined
+const previous = resumed
+  ? readFileSync(log, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+      .findLast((run) => run.session === resumed)
+  : undefined
+const session = randomUUID()
+// The real CLI reports the whole conversation, not just this run.
+const cost = (previous?.cost ?? 0) + 0.25
+const emit = (event) => console.log(JSON.stringify({ session_id: session, ...event }))
+const tool = (name, input) =>
+  emit({
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', id: randomUUID(), name, input }] },
+  })
+const retitle = (title) => {
+  tool('Edit', { file_path: 'App.vue' })
+  const file = readFileSync('App.vue', 'utf8')
+  writeFileSync('App.vue', file.replace(/(<h1>)[^<]*(<\/h1>)/, '$1' + title + '$2'))
+}
+const finish = (result) => {
+  appendFileSync(
+    log,
+    JSON.stringify({ session, resumed, fork: args.includes('--fork-session'), cost }) + '\n',
+  )
+  emit({ type: 'result', is_error: false, result, total_cost_usd: cost })
+}
+if (resumed && !previous) {
+  emit({ type: 'result', is_error: true, errors: ['No conversation found'], total_cost_usd: 0 })
+  process.exit(1)
+}
+emit({ type: 'system', subtype: 'init' })
+let steering = false
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const { uuid, message } = JSON.parse(line)
+  emit({ type: 'user', isReplay: true, uuid, message })
+  const text = message.content[0].text
+  const title = /title "([^"]+)"/.exec(text)?.[1]
+  if (text.includes('failed. Fix the cause')) {
+    if (text.includes('"unfixable"')) return finish('I could not fix it.')
+    writeFileSync('main.ts', readFileSync('main.ts', 'utf8').replace(/\nconst broken.*\n/, '\n'))
+    return void setTimeout(() => finish('Fixed the type error.'), 1500)
+  }
+  if (text.includes('Request: wait'))
+    return void ((steering = true), tool('Read', { file_path: 'App.vue' }))
+  if (text.includes('Request: ask'))
+    return void (
+      tool('mcp__studio__ask', { question: 'Which title?', options: ['title "Beer"', 'title "Wine"'] }),
+      finish('I asked.')
+    )
+  if (text.includes('Request: break'))
+    appendFileSync('main.ts', `\nconst broken: '${/unfixable/.exec(text)?.[0] ?? 'fixable'}' = 'x'\n`)
+  if (title) retitle(title)
+  finish((steering ? 'Took your message into account. ' : '') + 'Done ' + (title ?? ''))
+})
+process.stdin.on('end', () => process.exit())
