@@ -1,0 +1,1 @@
+{"compilerOptions":{"target":"ESNext","module":"ESNext","moduleResolution":"Bundler","strict":true,"allowImportingTsExtensions":true,"noEmit":true,"skipLibCheck":true,"types":["node","vite/client"],"lib":["esnext","DOM","DOM.Iterable"]},"include":["apps/**/*.ts","apps/**/*.vue","packages/**/*.ts","tests/**/*.ts"]}

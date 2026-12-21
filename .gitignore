@@ -1,0 +1,5 @@
+node_modules/
+.studio/
+dist/
+.env*
+.DS_Store
