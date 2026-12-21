@@ -10,7 +10,11 @@ try {
   await page.goto('http://127.0.0.1:' + (process.env.STUDIO_PORT || 4177))
   if (process.argv.includes('--new')) {
     await click('New proposal')
+    // Opening a proposal closes dialogs, so wait until Studio has finished switching.
+    const opened = page.waitForResponse('**/command')
     await click('Start new proposal')
+    await opened
+    await page.waitForTimeout(500)
     await page.getByText('What should we build?').waitFor()
   }
   const shop = page.frameLocator('[title="Application preview"]')
