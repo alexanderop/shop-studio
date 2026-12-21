@@ -8,7 +8,7 @@ import { Effect, Schema as S } from 'effect'
 import { build } from 'vite'
 import { edit } from './claude.ts'
 import { verify, shot } from './check.ts'
-import { preview } from './preview.ts'
+import { preview, type RequestLog } from './preview.ts'
 import { project } from '../../studio.config.ts'
 import { syncTree, sources } from './files.ts'
 import {
@@ -54,7 +54,9 @@ if (version < 2) {
 }
 const last = db.prepare('SELECT data FROM proposals ORDER BY version DESC LIMIT 1').get()
 let s: Proposal = last ? S.decodeUnknownSync(State)(JSON.parse(String(last.data))) : create()
-let switching = false
+let switching = false,
+  planning = false
+let requests: RequestLog[] = []
 let controller: AbortController | undefined
 let live: Awaited<ReturnType<typeof preview>> | undefined
 let previewUrl = ''
@@ -69,15 +71,19 @@ function hasEvidence() {
 function snapshot() {
   return JSON.stringify({
     state: { ...s, session: undefined },
+    planning,
+    requests,
+    backend: !!live && existsSync(join(live.root, 'api/index.ts')),
     project: { name: project.name, suggestions: project.suggestions },
     files: changed(s).map((name) => name.slice(project.source.length + 1)),
     previewUrl,
     issue,
     repo: destination(),
     proposals: db
-      .prepare('SELECT id FROM proposals ORDER BY version DESC')
-      .all()
-      .map((row) => row.id),
+      .prepare(
+        "SELECT id,json_extract(data,'$.messages[0].text') AS title,json_extract(data,'$.phase') AS phase FROM proposals ORDER BY version DESC",
+      )
+      .all(),
     patch: s.head === s.base ? '' : diff(s),
     shots: hasEvidence() ? [s.base, s.head] : [],
   })
@@ -108,7 +114,7 @@ function save(c?: Command) {
   }
   notify()
 }
-function message(text: string, role: 'assistant' | 'error' | 'user' = 'assistant') {
+function message(text: string, role: 'plan' | 'assistant' | 'error' | 'user' = 'assistant') {
   s.messages = [...s.messages, { role, text }]
 }
 function progress(text: string) {
@@ -127,7 +133,13 @@ async function startPreview() {
     const root = join(dir, 'live-' + s.proposal)
     if (existsSync(root)) renameSync(root, root + '-previous-' + Date.now())
     renameSync(materialize(s.head), root)
-    live = await preview(root, s.proposal)
+    requests = []
+    live = await preview(root, s.proposal, (item) => {
+      requests = [item, ...requests].slice(0, 30)
+      const event = JSON.stringify({ requests })
+      for (const ws of sockets.clients)
+        if (ws.readyState === 1 && ws.bufferedAmount < 1e6) ws.send(event)
+    })
     previewUrl = live.url
   } catch (e) {
     issue = String(e)
@@ -235,8 +247,41 @@ async function handle(c: Command) {
     if (known.body !== JSON.stringify(c)) throw Error('Request ID conflict')
     return
   }
-  if (switching || c.version !== s.version || !permitted(s, c.action))
+  if (
+    switching ||
+    c.version !== s.version ||
+    (planning ? c.action !== 'cancel' : !permitted(s, c.action))
+  )
     throw Error('The proposal changed. Please check the latest state.')
+  if (c.action === 'plan') {
+    if (!c.text.trim()) throw Error('Invalid request')
+    const root = materialize(s.head)
+    const abort = new AbortController()
+    controller = abort
+    planning = true
+    message(c.text, 'user')
+    s.activity = ['Planning · reading a copy of the source']
+    save(c)
+    void Effect.runPromise(
+      Effect.scoped(edit(c.text, c.selection, root, '', undefined, abort.signal, progress, true)),
+    )
+      .then((reply) =>
+        message(
+          abort.signal.aborted ? 'Planning cancelled.' : reply.summary,
+          abort.signal.aborted ? 'assistant' : 'plan',
+        ),
+      )
+      .catch((e) =>
+        message(abort.signal.aborted ? 'Planning cancelled.' : String(e).slice(0, 700), 'error'),
+      )
+      .finally(() => {
+        planning = false
+        controller = undefined
+        save()
+        rmSync(root, { recursive: true, force: true })
+      })
+    return
+  }
   if (c.action === 'new') {
     const previous = c.text ? db.prepare('SELECT data FROM proposals WHERE id=?').get(c.text) : undefined
     if (c.text && !previous) throw Error('Unknown proposal')

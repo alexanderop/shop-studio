@@ -24,9 +24,9 @@ export async function verify(s: Proposal, progress: (msg: string) => void) {
           if (stdout.trim() !== 'TypeScript passed') throw Error(stdout.trim() || 'TypeScript failed')
           progress('TypeScript passed')
         }
-        const server = await preview(root)
-        try {
-          for (const width of [1440, 390]) {
+        for (const width of [1440, 390]) {
+          const server = await preview(root)
+          try {
             const page = await browser.newPage({
               viewport: { width, height: width === 390 ? 844 : 980 },
               serviceWorkers: 'block',
@@ -45,13 +45,13 @@ export async function verify(s: Proposal, progress: (msg: string) => void) {
                 () =>
                   document.body.innerText.trim().length > 0 || document.querySelector('canvas,img,svg'),
               )
+              await project.ready(page)
               await page.evaluate(() => document.fonts.ready.then(() => true))
               if (
                 (await page.locator('vite-error-overlay').count()) ||
                 (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth))
               )
                 throw Error('Rendering failed or horizontal overflow at ' + width + 'px')
-              await project.ready(page)
               await page.screenshot({ path: shot(head, width), fullPage: true })
               await project.check(page)
               if (errors.length) throw Error(errors[0])
@@ -59,9 +59,9 @@ export async function verify(s: Proposal, progress: (msg: string) => void) {
             } finally {
               await page.close()
             }
+          } finally {
+            await server.close()
           }
-        } finally {
-          await server.close()
         }
       } finally {
         rmSync(root, { recursive: true, force: true })

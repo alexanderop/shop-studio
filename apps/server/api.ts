@@ -47,6 +47,19 @@ export function apiPlugin(root: string, data: string): Plugin {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         if (!req.url?.startsWith('/api/')) return next()
+        const started = Date.now()
+        const path = req.url.split('?')[0].slice(0, 160)
+        res.once('finish', () =>
+          console.log(
+            'STUDIO_API ' +
+              JSON.stringify({
+                method: req.method,
+                path,
+                status: res.statusCode,
+                ms: Date.now() - started,
+              }),
+          ),
+        )
         res.setHeader('content-type', 'application/json')
         res.setHeader('cache-control', 'no-store')
         res.setHeader('x-content-type-options', 'nosniff')

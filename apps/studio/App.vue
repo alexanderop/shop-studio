@@ -2,6 +2,10 @@
 import { computed, ref, nextTick, watch, onMounted } from 'vue'
 import {
   Layers,
+  Database,
+  ListChecks,
+  Type,
+  Hammer,
   Monitor,
   Smartphone,
   Tablet,
@@ -41,7 +45,10 @@ import './style.css'
 type Snapshot = {
   files: string[]
   project: { name: string; suggestions: { label: string; prompt: string }[] }
-  proposals: string[]
+  proposals: { id: string; title: string | null; phase: string }[]
+  planning: boolean
+  backend: boolean
+  requests: { method: string; path: string; ms: number; status: number }[]
   state: Proposal
   previewUrl: string
   repo: string
@@ -49,6 +56,11 @@ type Snapshot = {
   issue: string
   shots: string[]
 }
+const plan = ref(false),
+  textMode = ref(false),
+  replacement = ref(''),
+  original = ref(''),
+  search = ref('')
 const snapshot = ref<Snapshot>()
 const changedFiles = computed(() => snapshot.value?.files ?? [])
 const s = computed(() => snapshot.value?.state)
@@ -73,7 +85,12 @@ const token = document.querySelector<HTMLMetaElement>('meta[name=studio]')!.cont
 function connect() {
   const ws = new WebSocket('ws://' + location.host + '/events', token)
   ws.onmessage = (e) => {
-    snapshot.value = JSON.parse(e.data)
+    const data = JSON.parse(e.data)
+    if (!data.state) {
+      if (snapshot.value) snapshot.value.requests = data.requests
+      return
+    }
+    snapshot.value = data
     online.value = true
   }
   ws.onclose = () => {
@@ -88,6 +105,11 @@ function connect() {
   }
 }
 onMounted(connect)
+const loaded = ref(false)
+watch(
+  () => snapshot.value?.previewUrl,
+  () => (loaded.value = false),
+)
 const generation = computed(() => s.value?.proposal + '-' + reload.value)
 const src = computed(() =>
   snapshot.value?.previewUrl
@@ -103,6 +125,7 @@ const locked = computed(
   () =>
     ['editing', 'checking', 'publishing'].includes(s.value?.phase || '') ||
     sending.value ||
+    snapshot.value?.planning ||
     !online.value,
 )
 const finished = computed(() => ['published', 'uncertain'].includes(s.value?.phase || ''))
@@ -115,16 +138,35 @@ const suggestions = computed(() =>
 function inspect() {
   if (src.value)
     frame.value?.contentWindow?.postMessage(
-      { type: 'inspect', on: inspecting.value, id: selected.value },
+      { type: 'inspect', on: inspecting.value, text: textMode.value, id: selected.value },
       new URL(src.value).origin,
     )
 }
-watch([inspecting, selected], inspect)
+function refresh() {
+  loaded.value = false
+  reload.value++
+}
+function choose(kind: 'preview' | 'select' | 'text') {
+  textMode.value = kind === 'text'
+  inspecting.value = kind !== 'preview'
+  if (!inspecting.value) selected.value = ''
+  inspect()
+}
+function cancelPick() {
+  if (inspecting.value) choose('preview')
+}
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') cancelPick()
+})
+watch([inspecting, selected, textMode], inspect)
 watch(
   () => s.value?.proposal,
   () => {
     selected.value = ''
     inspecting.value = false
+    plan.value = false
+    text.value = ''
+    search.value = ''
     close()
   },
 )
@@ -136,21 +178,26 @@ window.addEventListener('message', (e) => {
     e.data?.generation !== generation.value
   )
     return
+  if (e.data.type === 'escape') cancelPick()
   if (e.data.type === 'ready') inspect()
   if (e.data.type === 'select' && inspecting.value && typeof e.data.selection === 'string') {
     selected.value = e.data.selection.slice(0, 1100)
     inspecting.value = false
     collapsed.value = false
     tab.value = 'Assistant'
-    nextTick(() => prompt.value?.focus())
+    if (textMode.value) {
+      original.value = replacement.value = String(e.data.text || '').slice(0, 500)
+      open('Edit text')
+      nextTick(() => modal.value?.querySelector('input')?.select())
+    } else nextTick(() => prompt.value?.focus())
   }
 })
 watch(
-  () => [s.value?.messages.length, s.value?.activity.length, tab.value],
+  () => [s.value?.messages.length, s.value?.activity.length, tab.value, snapshot.value?.planning],
   () =>
     nextTick(() =>
       conversation.value?.scrollTo({
-        top: s.value?.messages.length ? conversation.value.scrollHeight : 0,
+        top: tab.value === 'Assistant' && s.value?.messages.length ? conversation.value.scrollHeight : 0,
       }),
     ),
 )
@@ -176,7 +223,7 @@ function close() {
 async function act(action: Command['action'], proposal = '') {
   if (!s.value || sending.value || !online.value) return
   const c: Command = {
-    action,
+    action: action === 'prompt' && plan.value ? 'plan' : action,
     version: s.value.version,
     id: crypto.randomUUID(),
     text: action === 'new' ? proposal : text.value.trim(),
@@ -193,7 +240,8 @@ async function act(action: Command['action'], proposal = '') {
     })
     if (!result.ok) throw Error(await result.text())
     if (action === 'prompt' || action === 'new') {
-      text.value = ''
+      if (text.value.trim() === c.text || action === 'new') text.value = ''
+      selected.value = ''
       tab.value = 'Assistant'
     }
     if (action === 'new') {
@@ -206,6 +254,33 @@ async function act(action: Command['action'], proposal = '') {
   } finally {
     sending.value = false
   }
+}
+function parts(value: string) {
+  return value.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g).map((text, index) => {
+    if (index % 2 === 0) return { tag: 'span', text }
+    return text.startsWith('`')
+      ? { tag: 'code', text: text.slice(1, -1) }
+      : { tag: 'b', text: text.slice(2, -2) }
+  })
+}
+function usePlan(content: string) {
+  plan.value = false
+  suggest('Implement this plan: ' + content)
+}
+function showApi() {
+  collapsed.value = false
+  tab.value = 'Activity'
+  conversation.value?.scrollTo(0, 0)
+}
+function draftCopy() {
+  const request =
+    'Change ' +
+    JSON.stringify(original.value) +
+    ' to ' +
+    JSON.stringify(replacement.value.trim()) +
+    ' on the selected element.'
+  close()
+  suggest(request)
 }
 function suggest(value: string) {
   text.value = value
@@ -222,15 +297,28 @@ function suggest(value: string) {
       ><button class="project" @click="open('Project')">
         <Store :size="16" />{{ snapshot.project.name }} <ChevronDown :size="14" />
       </button>
-      <span class="branch"><GitBranch :size="13" />{{ s.proposal.slice(0, 17) }}</span>
+      <button class="branch" @click="open('Project')" title="Saved proposals">
+        <GitBranch :size="13" />{{
+          snapshot.proposals.find((p) => p.id === s?.proposal)?.title?.slice(0, 34) || 'Draft'
+        }}
+        · {{ s.proposal.slice(9, 15) }} <ChevronDown :size="12" />
+      </button>
       <div class="end"></div>
       <span class="status"><i :class="{ offline: !online }" />{{ online ? 'Local' : 'Offline' }}</span>
-      <button class="border" :disabled="sending || !snapshot.previewUrl" @click="open('Review')">
-        <GitPullRequest :size="15" /> Review changes
+      <button class="mobileSwitch" @click="collapsed = !collapsed">
+        {{ collapsed ? 'Assistant' : 'Preview' }}
+      </button>
+      <button
+        class="border reviewButton"
+        :class="{ primary: changedFiles.length }"
+        :disabled="sending || !snapshot.previewUrl"
+        @click="open('Review')"
+      >
+        <GitPullRequest :size="15" /> Review<span class="extended"> changes</span>
         <span class="count">{{ changedFiles.length }}</span>
       </button>
     </header>
-    <div class="space">
+    <div class="space" :class="{ showPreview: collapsed }">
       <aside v-show="!collapsed">
         <div class="tabs">
           <button
@@ -249,11 +337,34 @@ function suggest(value: string) {
         <div class="conversation" ref="conversation">
           <template v-if="tab === 'Assistant'">
             <div v-if="!s.messages.length" class="welcome">
-              <div class="spark"><Sparkles :size="24" fill="#7954dc" stroke-width="1.5" /></div>
-              <h1>What would you like <br />to change?</h1>
+              <svg class="hills" viewBox="0 0 320 88" aria-hidden="true" fill="none">
+                <defs>
+                  <linearGradient id="sky" x2="0.9" y2="0.7">
+                    <stop stop-color="#dfdeff" />
+                    <stop offset="1" stop-color="#fff0df" />
+                  </linearGradient>
+                </defs>
+                <path fill="url(#sky)" d="M0 0h320v88H0z" />
+                <circle cx="224" cy="38" r="21" fill="#fffbed" />
+                <path fill="#c6bcfb" d="M0 64Q40 30 88 47T170 56T245 48T320 28V88H0Z" />
+                <path fill="#9884e8" d="M0 39C62 20 112 83 180 65S273 30 320 55V88H0Z" />
+                <path fill="#614bc6" d="M0 59Q60 47 127 73T244 72T320 60V88H0Z" />
+                <path
+                  stroke="white"
+                  fill="white"
+                  d="M43 14q0 12 12 12-12 0-12 12 0-12-12-12 12 0 12-12M65 9q0 6 6 6-6 0-6 6 0-6-6-6 6 0 6-6"
+                />
+                <path
+                  stroke="#7059c3"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  d="M146 29q4-1 7 3 2-5 7-6M167 19q3 0 5 3 1-4 5-4"
+                />
+              </svg>
+              <h1>What should we build?</h1>
               <p>
-                Describe a change to your app, or select an element in the preview to show Claude where
-                to start.
+                Describe a change to {{ snapshot.project.name }}, or pick an element in the preview to
+                get started.
               </p>
               <h4>Try a suggestion</h4>
               <button
@@ -268,23 +379,71 @@ function suggest(value: string) {
             <div v-for="(msg, i) in s.messages" :key="i" :class="['bubble', msg.role]">
               <strong v-if="msg.role !== 'user'"
                 ><Sparkles :size="15" />
-                {{ msg.role === 'error' ? 'Attention needed' : 'Shop Studio' }}</strong
-              >{{ msg.text }}
+                {{
+                  msg.role === 'error'
+                    ? 'Attention needed'
+                    : msg.role === 'plan'
+                      ? 'Plan · no files changed'
+                      : 'Shop Studio'
+                }}</strong
+              ><template v-if="msg.role === 'user'">{{ msg.text }}</template
+              ><template v-else
+                ><component v-for="part in parts(msg.text)" :is="part.tag">{{
+                  part.text
+                }}</component></template
+              >
+              <button
+                v-if="msg.role === 'plan' && i === s.messages.length - 1 && !finished"
+                class="border usePlan"
+                @click="usePlan(msg.text)"
+              >
+                <Hammer :size="14" />Use plan in Build
+              </button>
             </div>
-            <div v-if="s.phase === 'editing' || s.phase === 'checking'" class="running">
+            <div
+              v-if="snapshot.planning || s.phase === 'editing' || s.phase === 'checking'"
+              class="running"
+              role="status"
+            >
               <LoaderCircle :size="16" class="spin" />{{ s.activity.at(-1) || 'Preparing workspace…' }}
             </div>
+            <section
+              v-if="s.phase === 'checking' || (s.checks.length && snapshot.patch)"
+              class="checks"
+              aria-live="polite"
+            >
+              <strong class="row"
+                ><ShieldCheck :size="16" />
+                {{
+                  s.phase === 'checking'
+                    ? 'Running checks'
+                    : s.verified === s.head
+                      ? 'Checks passed'
+                      : 'Verification incomplete'
+                }}</strong
+              >
+              <div v-for="check in s.checks" class="row"><Check :size="14" />{{ check }}</div>
+            </section>
             <button v-if="snapshot.patch && !locked" class="border wide" @click="open('Review')">
               <FileCode2 :size="16" />Review {{ changedFiles.length }} changed
               {{ changedFiles.length === 1 ? 'file' : 'files' }} <ChevronRight :size="15" />
             </button>
           </template>
-          <template v-else
-            ><h3>Proposal activity</h3>
+          <template v-else>
+            <div v-if="snapshot.backend || snapshot.requests.length" class="network">
+              <strong class="row"><Database :size="16" /> Local API <span class="end" /> SQLite</strong>
+              <p v-if="!snapshot.requests.length">Waiting for the first request…</p>
+              <div v-for="req in snapshot.requests" class="request">
+                <b :class="{ err: req.status >= 400 }">{{ req.status }}</b><span
+                  >{{ req.method }} {{ req.path }}</span
+                ><small>{{ req.ms }} ms</small>
+              </div>
+            </div>
+            <h3>Proposal activity</h3>
             <p v-if="!s.activity.length">Edits and checks will appear here once you send a request.</p>
-            <div class="record" v-for="line in s.activity"><Check :size="15" />{{ line }}</div>
-            <p>{{ s.phase }} · {{ s.head.slice(0, 7) }}</p></template
-          >
+            <div class="record" v-for="line in s.activity"><Clock3 :size="14" />{{ line }}</div>
+            <p>{{ s.phase }} · {{ s.head.slice(0, 7) }}</p>
+          </template>
         </div>
         <div class="bottom">
           <p class="err" v-if="error && !dialog">{{ error }}</p>
@@ -298,23 +457,20 @@ function suggest(value: string) {
             <textarea
               ref="prompt"
               aria-label="Describe a change"
-              placeholder="Describe a change…"
+              :placeholder="plan ? 'Ask for a plan…' : 'Describe a change…'"
               v-model="text"
-              maxlength="2000"
+              maxlength="2500"
               @keydown.enter.exact.prevent="!locked && !finished && act('prompt')"
               :disabled="finished"
             ></textarea>
             <div class="row">
-              <button
-                title="Select an element"
-                :class="{ active: inspecting }"
-                @click="inspecting = !inspecting"
-              >
-                <MousePointerSquareDashed :size="17" />
-              </button>
+              <div class="modes">
+                <button :aria-pressed="!plan" @click="plan = false"><Hammer :size="14" />Build</button>
+                <button :aria-pressed="plan" @click="plan = true"><ListChecks :size="15" />Plan</button>
+              </div>
               <div class="end"></div>
               <button
-                v-if="s.phase === 'editing'"
+                v-if="s.phase === 'editing' || snapshot.planning"
                 class="send"
                 @click="act('cancel')"
                 aria-label="Cancel edit"
@@ -334,7 +490,8 @@ function suggest(value: string) {
           </div>
           <div class="foot">
             <span class="claude">✳</span>Claude Code<span class="end"></span
-            ><span v-if="picked">Selection attached</span><span v-else>Enter to send ↵</span>
+            ><span v-if="plan">Read-only · no edits</span
+            ><span v-else-if="picked">Selection attached</span><span v-else>Enter to send ↵</span>
           </div>
         </div>
       </aside>
@@ -348,8 +505,8 @@ function suggest(value: string) {
               <PanelLeft :size="17" />
             </button>
             <div class="divider"></div>
-            <button class="select" :class="{ active: inspecting }" @click="inspecting = !inspecting">
-              <MousePointerSquareDashed :size="16" />{{ inspecting ? 'Selecting' : 'Select' }}
+            <button v-if="snapshot.backend || snapshot.requests.length" class="apiBtn" @click="showApi">
+              <Database :size="15" />API <span class="count">{{ snapshot.requests.length }}</span>
             </button>
           </div>
           <div class="devices">
@@ -365,24 +522,41 @@ function suggest(value: string) {
             </button>
           </div>
           <div class="row right">
-            <span class="live"><i /> Live preview</span
-            ><button aria-label="Reload preview" @click="reload++"><RotateCw :size="16" /></button
+            <span class="live" v-if="src && !snapshot.issue"><i /> Live preview</span
+            ><button aria-label="Reload preview" @click="refresh"><RotateCw :size="16" /></button
             ><a :href="snapshot.previewUrl" aria-label="Open preview" target="_blank" rel="noopener"
               ><ArrowUpRight :size="19"
             /></a>
           </div>
         </div>
         <div class="stage">
+          <div class="preparing row" role="status" v-if="!snapshot.issue && (!src || !loaded)">
+            <LoaderCircle :size="16" class="spin" />Opening preview…
+          </div>
           <p v-if="snapshot.issue" class="err">{{ snapshot.issue }}</p>
           <iframe
             v-else-if="src"
             title="Application preview"
+            @load="loaded = true"
             ref="frame"
             :class="[mode, { selecting: inspecting }]"
             :src="src"
             sandbox="allow-scripts allow-same-origin"
           />
-          <div v-if="inspecting" class="tip">Choose an element in the preview</div>
+          <div v-if="inspecting" class="tip">
+            {{ textMode ? 'Pick text to replace' : 'Choose an element' }} · Esc to cancel
+          </div>
+        </div>
+        <div class="dock" aria-label="Preview tools">
+          <button :aria-pressed="!inspecting" @click="choose('preview')">
+            <MousePointer2 :size="15" />Preview
+          </button>
+          <button :aria-pressed="inspecting && !textMode" @click="choose('select')">
+            <MousePointerSquareDashed :size="16" />Select
+          </button>
+          <button :aria-pressed="inspecting && textMode" @click="choose('text')">
+            <Type :size="16" />Edit text
+          </button>
         </div>
       </section>
     </div>
@@ -392,6 +566,13 @@ function suggest(value: string) {
         <span class="end" /><button aria-label="Close dialog" @click="close"><X :size="19" /></button>
       </div>
       <p v-if="error" class="err">{{ error }}</p>
+      <form v-if="dialog === 'Edit text'" @submit.prevent="draftCopy">
+        <p>Replace “{{ original }}” in the selected element. Review your request before sending.</p>
+        <input aria-label="Replacement text" v-model="replacement" maxlength="500" />
+        <button class="primary" :disabled="!replacement.trim() || replacement.trim() === original">
+          Add to prompt
+        </button>
+      </form>
       <template v-if="dialog === 'Project'"
         ><h3>{{ snapshot.project.name }}</h3>
         <p>Local workspace · main</p>
@@ -401,14 +582,24 @@ function suggest(value: string) {
         </p>
         <p>GitHub · {{ snapshot.repo || 'No origin configured' }}</p>
         <h4>Saved proposals</h4>
+        <input
+          type="search"
+          v-model="search"
+          aria-label="Search proposals"
+          placeholder="Search proposals…"
+        />
         <button
           class="border wide"
           style="margin-bottom: 8px"
-          v-for="id in snapshot.proposals"
+          v-for="{ id, title, phase } in snapshot.proposals.filter((p) =>
+            (p.id + ' ' + (p.title || '')).toLowerCase().includes(search.toLowerCase()),
+          )"
           :disabled="locked || id === s.proposal"
           @click="act('new', id)"
         >
-          <GitBranch :size="14" />{{ id }}</button
+          <GitBranch :size="14" /><span class="saved"
+            >{{ title || 'Untitled proposal' }}<small>{{ id.slice(9, 15) }} · {{ phase }}</small></span
+          ></button
         ><button class="border" @click="dialog = 'New proposal'">New proposal</button></template
       >
       <template v-if="dialog === 'New proposal'"
@@ -420,7 +611,13 @@ function suggest(value: string) {
         </button></template
       >
       <template v-if="dialog === 'Review'">
-        <p v-if="!snapshot.patch">No changes yet. Ask Claude to make a change first.</p>
+        <p v-if="!snapshot.patch">
+          {{
+            locked
+              ? 'Waiting for the current request to finish…'
+              : 'No changes yet. Ask Claude to make a change first.'
+          }}
+        </p>
         <template v-else>
           <p>{{ changedFiles.join(', ') }} · {{ s.head.slice(0, 7) }} · {{ s.phase }}</p>
           <div v-if="snapshot.shots.length" class="row toggles">
@@ -448,11 +645,15 @@ function suggest(value: string) {
           <div class="record" v-for="check in s.checks"><Check :size="15" />{{ check }}</div>
           <details>
             <summary>Source diff</summary>
-            <pre>{{ snapshot.patch }}</pre>
+            <pre><span v-for="line in snapshot.patch.split('\n')" :class="{added:line.startsWith('+'),removed:line.startsWith('-')}">{{line+'\n'}}</span></pre>
           </details>
-          <p v-if="!snapshot.repo">Local proposal only. No GitHub origin configured.</p>
+          <p v-if="!snapshot.repo">
+            Apply saves approval on this proposal. Main stays unchanged. Connect a GitHub origin to
+            create a draft PR.
+          </p>
           <p v-else>{{ snapshot.repo }} · {{ s.proposal }} → main</p>
           <button
+            :disabled="locked"
             v-if="s.phase === 'review' && s.verified === s.head && snapshot.shots.length"
             class="primary"
             @click="act('approve')"

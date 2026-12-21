@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, realpathSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { createInterface } from 'node:readline'
 import { dir } from './git.ts'
-export async function preview(root: string, proposal?: string) {
+export type RequestLog = { method: string; path: string; status: number; ms: number }
+export async function preview(root: string, proposal?: string, onRequest?: (item: RequestLog) => void) {
   const cache = mkdtempSync(resolve(dir, 'cache-'))
   if (proposal && !/^proposal-[a-f0-9-]+$/.test(proposal)) throw Error('Invalid proposal')
   const data = proposal ? resolve(dir, 'data', proposal) : cache
@@ -46,6 +47,18 @@ export async function preview(root: string, proposal?: string) {
         fail(Error('Preview stopped. ' + err))
       })
       createInterface({ input: child.stdout }).on('line', (line) => {
+        if (onRequest && line.startsWith('STUDIO_API ') && line.length < 500) {
+          try {
+            const r = JSON.parse(line.slice(11))
+            if (
+              typeof r.method === 'string' &&
+              typeof r.path === 'string' &&
+              Number.isInteger(r.status) &&
+              Number.isInteger(r.ms)
+            )
+              onRequest({ method: r.method, path: r.path, status: r.status, ms: r.ms })
+          } catch {}
+        }
         if (/^STUDIO_READY http:\/\/127\.0\.0\.1:\d+\/$/.test(line)) {
           clearTimeout(timer)
           ok(line.split(' ')[1])

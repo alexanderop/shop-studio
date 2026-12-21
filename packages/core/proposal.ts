@@ -1,11 +1,20 @@
 import { Schema as S } from 'effect'
 
-export const Action = S.Literals(['prompt', 'cancel', 'undo', 'approve', 'publish', 'new', 'verify'])
+export const Action = S.Literals([
+  'plan',
+  'prompt',
+  'cancel',
+  'undo',
+  'approve',
+  'publish',
+  'new',
+  'verify',
+])
 export const Command = S.Struct({
   action: Action,
   version: S.Int,
   id: S.String.check(S.isPattern(/^[\w-]{8,70}$/)),
-  text: S.String.check(S.isMaxLength(2000)),
+  text: S.String.check(S.isMaxLength(2500)),
   selection: S.String.check(S.isMaxLength(1200)),
 })
 export type Command = typeof Command.Type
@@ -25,7 +34,9 @@ export const State = S.Struct({
     'interrupted',
     'uncertain',
   ]),
-  messages: S.Array(S.Struct({ role: S.Literals(['user', 'assistant', 'error']), text: S.String })),
+  messages: S.Array(
+    S.Struct({ role: S.Literals(['plan', 'user', 'assistant', 'error']), text: S.String }),
+  ),
   activity: S.Array(S.String),
   checks: S.Array(S.String),
   verified: S.String,
@@ -73,6 +84,7 @@ export function permitted(s: Proposal, action: Command['action']): boolean {
       return s.history.length > 0 && permitted(s, 'prompt')
     case 'verify':
       return s.head !== s.base && permitted(s, 'prompt')
+    case 'plan':
     case 'prompt':
       return ['ready', 'review', 'approved', 'interrupted'].includes(s.phase)
   }
