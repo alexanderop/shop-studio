@@ -8,9 +8,11 @@ const builtIn = /^(transition|keep-?alive|teleport|suspense|base-?transition)$/i
 // Writes the source lines of each element into the preview. A component's root element carries
 // both its own lines (loc) and the lines where the component is used (use).
 export const locate =
-  (root: string): Transform =>
+  (root: string, components = true): Transform =>
   (node, context) => {
     if (node.type !== 1 || (node.tagType !== 0 && node.tagType !== 1) || builtIn.test(node.tag)) return
+    // Vue warns about an attribute on a component without a single root element.
+    if (node.tagType && !components) return
     const { loc } = node
     node.props.push({
       type: 6,

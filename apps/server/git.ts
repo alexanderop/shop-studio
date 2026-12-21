@@ -5,6 +5,15 @@ import { execFileSync } from 'node:child_process'
 import { resolve, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fresh, type Proposal } from '../../packages/core/proposal.ts'
+import {
+  prBody,
+  prTitle,
+  proposalMarker,
+  updateBody,
+  updateMarker,
+  type Content,
+  type Extra,
+} from '../../packages/core/handoff.ts'
 
 export const dir = resolve('.studio')
 mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -91,24 +100,70 @@ export function destination() {
     return ''
   }
 }
-export function publish(s: Proposal, markCreate: () => void, attempted: boolean) {
-  assertClean(s)
-  validatePaths(changed(s))
-  const repo = destination()
-  if (
-    !repo ||
-    s.destination !== repo ||
-    s.head !== s.verified ||
-    s.head !== s.approved ||
-    s.base === s.head
+// Nothing reached GitHub, so the user can fix the cause and send again.
+export class NotSent extends Error {}
+// Someone else pushed to the branch. It is theirs from here on.
+export class TakenOver extends Error {}
+export const pullNumber = (url: string) => /\/pull\/(\d+)$/.exec(url)?.[1] ?? ''
+
+// GitHub has no API for images in a pull request. Keep them on a branch of their own, so they never
+// become part of the change.
+function uploadShots(s: Proposal, repo: string, shots: Record<string, string>) {
+  const ref = 'refs/heads/studio-evidence/' + s.proposal
+  const prior = git('.', 'ls-remote', 'origin', ref).split(/\s/)[0]
+  const entries = Object.entries(shots).map(
+    ([name, path]) => `100644 blob ${git('.', 'hash-object', '-w', resolve(path))}\t${name}.png`,
   )
-    throw Error('The approved candidate or destination changed.')
+  const tree = execFileSync('git', ['mktree'], {
+    encoding: 'utf8',
+    input: entries.join('\n') + '\n',
+  }).trim()
+  const commit = git(
+    '.',
+    'commit-tree',
+    tree,
+    ...(prior ? ['-p', prior] : []),
+    '-m',
+    'docs: add studio screenshots [skip ci]',
+  )
+  git('.', 'push', '--force-with-lease=' + ref + ':' + prior, 'origin', commit + ':' + ref)
+  return (name: string) => `https://github.com/${repo}/blob/${commit}/${name}.png?raw=true`
+}
+export function publish(
+  s: Proposal,
+  content: Content,
+  shots: Record<string, string>,
+  markCreate: () => void,
+  attempted: boolean,
+) {
+  const repo = destination()
   const branch = 'refs/heads/' + s.proposal
   const remote = (ref: string) => git('.', 'ls-remote', 'origin', ref).split(/\s/)[0]
-  const gh = (...args: string[]) => run('.', 'gh', 'pr', ...args, '--repo', repo)
+  const gh = (...args: string[]) => run('.', 'gh', ...args)
+  const push = (expected: string) => {
+    git(
+      work(s),
+      'push',
+      '--force-with-lease=' + branch + ':' + expected,
+      'origin',
+      s.head + ':' + branch,
+    )
+    if (remote(branch) !== s.head) throw Error('Push unconfirmed')
+  }
+  const extra = (): Extra => {
+    const behind = Number(git('.', 'rev-list', '--count', s.base + '..refs/studio/main'))
+    try {
+      return { behind, images: uploadShots(s, repo, shots) }
+    } catch (e) {
+      // The change matters more than its pictures. The pull request says they are missing.
+      console.error('Screenshots not uploaded:', e instanceof Error ? e.message : e)
+      return { behind }
+    }
+  }
   const find = () => {
     const items: unknown = JSON.parse(
       gh(
+        'pr',
         'list',
         '--state',
         'all',
@@ -116,6 +171,8 @@ export function publish(s: Proposal, markCreate: () => void, attempted: boolean)
         s.proposal,
         '--json',
         'headRefOid,baseRefName,url,state,body',
+        '--repo',
+        repo,
       ),
     )
     if (!Array.isArray(items)) throw Error('Cannot read GitHub response')
@@ -126,23 +183,60 @@ export function publish(s: Proposal, markCreate: () => void, attempted: boolean)
       pr.headRefOid !== s.head ||
       pr.baseRefName !== 'main' ||
       pr.state !== 'OPEN' ||
-      !pr.body.includes('studio:' + s.proposal) ||
+      !pr.body.includes(proposalMarker(s.proposal)) ||
       !pr.url.startsWith('https://github.com/' + repo + '/pull/')
     )
       throw Error('A conflicting pull request exists. Inspect it on GitHub.')
     return String(pr.url)
   }
+  try {
+    assertClean(s)
+    validatePaths(changed(s))
+    if (
+      !repo ||
+      s.destination !== repo ||
+      s.head !== s.verified ||
+      s.head !== s.approved ||
+      s.base === s.head
+    )
+      throw Error('The approved candidate or destination changed.')
+    // A newer main is fine: GitHub compares with the common commit. A base that was never pushed is
+    // not, because the pull request would then include unrelated local commits.
+    git('.', 'fetch', '--no-tags', 'origin', '+refs/heads/main:refs/studio/main')
+    try {
+      git('.', 'merge-base', '--is-ancestor', s.base, 'refs/studio/main')
+    } catch {
+      throw Error(
+        'This change starts from local commits that are not on GitHub yet. Push main first, then send again.',
+      )
+    }
+  } catch (e) {
+    throw new NotSent(e instanceof Error ? e.message : String(e))
+  }
+  if (s.pr) {
+    const path = 'repos/' + repo + '/issues/' + pullNumber(s.pr) + '/comments'
+    const at = remote(branch)
+    if (at !== s.head) {
+      if (at !== s.sent)
+        throw new TakenOver('A developer changed this pull request, so your update was not sent.')
+      push(at)
+    }
+    const comments: unknown = JSON.parse(gh('api', path + '?per_page=100'))
+    if (!Array.isArray(comments)) throw Error('Cannot read GitHub response')
+    if (!comments.some((c) => String(c.body).includes(updateMarker(s.head))))
+      gh('api', '-X', 'POST', path, '-f', 'body=' + updateBody(content, extra()))
+    return s.pr
+  }
   const found = find()
   if (found) return found
   if (attempted) throw Error('PR creation is unconfirmed. Check GitHub before taking further action.')
-  if (remote('refs/heads/main') !== s.base)
-    throw Error('Remote main changed. Start a new proposal on the current main.')
   const prior = remote(branch)
   if (prior && prior !== s.head) throw Error('The remote branch has changed.')
-  if (!prior) git(work(s), 'push', '--force-with-lease=' + branch + ':', 'origin', s.head + ':' + branch)
-  if (remote(branch) !== s.head) throw Error('Push unconfirmed')
+  if (!prior) push('')
+  const body = prBody(content, extra())
   markCreate()
   gh(
+    'pr',
     'create',
     '--draft',
     '--head',
@@ -150,15 +244,11 @@ export function publish(s: Proposal, markCreate: () => void, attempted: boolean)
     '--base',
     'main',
     '--title',
-    'feat: update application from studio proposal',
+    prTitle(content.brief.title),
     '--body',
-    'Application update from Shop Studio.\n\n' +
-      s.checks.join('\n') +
-      '\n\nReviewed revision ' +
-      s.head +
-      '\n<!-- studio:' +
-      s.proposal +
-      ' -->',
+    body,
+    '--repo',
+    repo,
   )
   const url = find()
   if (!url) throw Error('Draft not yet visible. Check again.')

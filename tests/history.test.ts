@@ -51,7 +51,7 @@ describe('proposal versions', () => {
     s.messages = [{ role: 'user', text: 'New theme' }]
     expect(versionsOf(s)[1].label).toBe('New theme')
     recordVersion(s, command('undo'), 'undo-a')
-    for (const phase of ['editing', 'checking', 'publishing', 'published', 'uncertain'] as const) {
+    for (const phase of ['editing', 'checking', 'publishing', 'uncertain'] as const) {
       s.phase = phase
       expect(permitted(s, 'restore')).toBe(false)
       expect(permitted(s, 'redo')).toBe(false)

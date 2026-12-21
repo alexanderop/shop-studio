@@ -12,11 +12,38 @@ pnpm exec playwright install chromium
 pnpm dev
 ```
 
-Open [Shop Studio](http://127.0.0.1:4177). Click **Select** and choose any visible element or describe a change directly. For example, ask for a dismissible welcome notice in a new Vue component. Use **Activity** to follow reads, edits and checks. Ask for a follow-up such as “Make it remember when I dismiss it.” Use **Review changes** to compare screenshots, read the full diff and approve that revision. Use **Undo** and **Redo** above the composer to step through changes, even after reloading. **History** shows saved versions and any available desktop and mobile screenshots. Select a version and click **Restore this version**. Undo can reverse that restore. Editing after an undo clears Redo, while the earlier versions stay in History.
+Open [Shop Studio](http://127.0.0.1:4177). Click **Select** and choose any visible element or describe a change directly. For example, ask for a dismissible welcome notice in a new Vue component. Use **Activity** to follow reads, edits and checks. Ask for a follow-up such as “Make it remember when I dismiss it.” Use **Send to developer** to compare screenshots and hand that revision over. Use **Undo** and **Redo** above the composer to step through changes, even after reloading. **History** shows saved versions and any available desktop and mobile screenshots. Select a version and click **Restore this version**. Undo can reverse that restore. Editing after an undo clears Redo, while the earlier versions stay in History.
 
-Restoring code clears approval and takes Claude's conversation back to that version, so it forgets what you undid and remembers what came before. The chat still shows every message. The proposal database stays as it is. Restoring an older backend may require a compatible database schema.
+Restoring code clears the check results and takes Claude's conversation back to that version, so it forgets what you undid and remembers what came before. The chat still shows every message. The proposal database stays as it is. Restoring an older backend may require a compatible database schema.
 
-**Apply changes** records approval in this proposal. It leaves main alone. **Create draft PR** is a separate action requiring a GitHub origin, gh authentication and matching remote main. A lost create response enters reconciliation. No merge or deploy. A change to a proposal invalidates previous verification and approval. Opening an older proposal may require running the new checks again.
+## Send it to a developer
+
+The requester decides whether the change **behaves** as they want. A developer decides whether the **code** goes in.
+
+1. **Send to developer** opens a draft PR. Claude suggests the name, the summary and the checks a developer can tick off. The requester can edit the name and checks first. The PR also holds the original request, before and after screenshots, and a warning when server code, the database schema or shared components changed. Those warnings come from the diff, not from Claude.
+2. The developer **comments** on GitHub. The comment appears in Studio within about 20 seconds. **Let Claude fix it** works on the same change, and **Send update** adds a commit and a comment to the same PR. A comment that needs no work can be marked as done.
+3. Or the developer **takes over**. As soon as they push a commit, Studio locks the change. It never overwrites their work.
+4. The requester sees **In review**, **Approved** and **Accepted**. Accepted means merged. Studio does not know when your next release goes live.
+
+Studio never merges or deploys. Details worth knowing:
+
+- Sending needs a GitHub origin and `gh auth login`. The base commit must already be on GitHub's main. Main may have newer commits: the PR says how many, and conflicts are solved there.
+- Everyone who can read the repository can read the request and the screenshots. That is everyone if it is public.
+- GitHub has no API for PR images, so screenshots go to a separate `studio-evidence/…` branch. Delete it after the merge.
+- Only comments from owners, members and collaborators reach Studio. Others, including bots, are ignored, because feedback becomes a request to Claude.
+- A lost reply from GitHub locks the change until **Check again** confirms what happened.
+
+## Add the button to a shop
+
+`pnpm shop` runs Grove Market by itself on [port 4178](http://127.0.0.1:4178) with a **Suggest a change** button. Pick an element and Studio opens with it attached. If Studio already has a change open, it asks whether this belongs to it. Keep `pnpm dev` running next to it.
+
+The button is [one Vite plugin](apps/server/suggest.ts). It works during development only and is never part of a build:
+
+```ts
+plugins: [vue(), suggestChange()]
+```
+
+It opens Studio for the project in studio.config.ts. It does not make Studio support another app by itself.
 
 ## While Claude works
 
@@ -46,7 +73,7 @@ Run `node tests/design-journey.ts` with a fresh library proposal active to test 
 
 ## Local API
 
-[The storefront](apps/storefront/App.vue) fetches products from [the editable API](apps/storefront/api/index.ts). Try “Let shoppers filter by country and fetch only matching products from the server.” Click **API** to inspect the last 30 requests in this preview, including their status and duration. Query strings and bodies are omitted.
+[The storefront](apps/storefront/App.vue) fetches products from [the editable API](apps/storefront/api/index.ts). Try “Let shoppers filter by country and fetch only matching products from the server.” Turn on **Show developer details** in the project menu, then click **API** to inspect the last 30 requests in this preview, including their status and duration. Query strings and bodies are omitted.
 
 The [middleware](apps/server/api.ts) passes each local /api/ request to a [worker](apps/server/api-worker.ts) in the sandbox. The handler receives a SQLite connection and the method, path and parsed JSON body. Use idempotent schema changes. The worker commits successful responses and rolls back failures. Each proposal gets its own .studio/data/<proposal>/app.sqlite. Try posting a review and refreshing. Verification uses temporary data. Undo restores code only. Saved reviews and schema changes remain in the proposal database.
 
@@ -56,7 +83,7 @@ This is a local learning environment. Outbound calls from the worker are blocked
 
 1. [The picker](apps/server/inspector.js) is injected in development. It sends a short visible label, route, viewport, DOM path and Vue component filenames when available. It cannot grant permissions. [Studio](apps/studio/App.vue) checks the source frame, origin and generation.
 2. [The coordinator](apps/server/main.ts) accepts validated commands, checks versions, persists receipts in SQLite and broadcasts authoritative snapshots. One active proposal is shared between tabs. A browser disconnect leaves work running.
-3. [Claude](apps/server/claude.ts) runs in a source-only copy of the active revision. Restricted mode enables Read, Glob, Grep, Edit and Write. [Six local MCP tools](apps/server/browser-tools.ts) provide a TypeScript check, Chromium inspection with an optional click, local API requests, removal of a single source file, a question to the user and a note about the place it is about to change. [The live preview](apps/server/locate.ts) tags elements with their source lines so [Studio can mark that place](apps/server/spots.js). Checks run without these tags. Each inspection opens a fresh browser. Claude has no shell or publishing tool. Prompts, source content Claude reads and requested preview screenshots go to the configured Claude service and count toward usage. Claude persists its conversation locally for follow-ups. Each run continues in a copy, and every version remembers its own.
+3. [Claude](apps/server/claude.ts) runs in a source-only copy of the active revision. Restricted mode enables Read, Glob, Grep, Edit and Write. [Seven local MCP tools](apps/server/browser-tools.ts) provide a TypeScript check, Chromium inspection with an optional click, local API requests, removal of a single source file, a question to the user, a note about the place it is about to change and a description of the finished change for the developer. [The live preview](apps/server/locate.ts) tags elements with their source lines so [Studio can mark that place](apps/server/spots.js). Checks run without these tags. Each inspection opens a fresh browser. Claude has no shell or publishing tool. Prompts, source content Claude reads and requested preview screenshots go to the configured Claude service and count toward usage. Claude persists its conversation locally for follow-ups. Each run continues in a copy, and every version remembers its own.
 4. [The preview](apps/server/preview.ts) runs Vite in a separate process with a macOS sandbox profile. Changes appear through HMR. [Source validation](apps/server/files.ts) checks file types, sizes, links and paths. [Git](apps/server/git.ts) copies the complete accepted tree into the proposal worktree, tracks additions, deletions and edits, then commits locally.
 5. [Independent verification](apps/server/check.ts) extracts pinned revisions, checks TypeScript and opens both versions at 1440 and 390 pixels. The operator's project checks run outside the editable tree. Failed checks keep the diff available and block approval. Claude gets one automatic attempt at a fix. After that ask for another or undo. Passing checks alone cannot establish that every requested behavior was implemented.
 6. State, working copies and screenshots are local under the ignored .studio folder. On an interrupted edit the last committed version is restored for preview. Previous working copies are preserved under live-…-previous-… for inspection. No interrupted prompt is automatically replayed. Keep the directory while its Git worktrees are registered.
@@ -76,8 +103,11 @@ pnpm run build
 node tests/full-stack.ts
 pnpm journey
 pnpm journey:agent
+pnpm journey:handoff
 ```
 
 `pnpm journey:agent` starts its own Studio on port 4377 with [a scripted Claude](tests/fake-claude/claude). It covers messages during a run, questions, automatic fixes, undo, cancellation and cost without using tokens. Stop any Studio running in the same checkout first.
 
-`pnpm journey` checks a running instance. Run `node tests/editor.ts` to open a fresh proposal and test mobile selection, text replacement, history and API logging. Add `--plan` for one read-only Claude request. With a running demo, `pnpm journey --live` starts a new proposal and spends two Claude requests. It covers duplicate submissions, selection, a new nested component, dismissal, reload, review, local approval, a follow-up and two undo operations. It never pushes. The publication test uses simulated Git and GitHub replies.
+`pnpm journey:handoff` goes from the shop's button to an accepted PR, including developer feedback and a takeover. It uses the scripted Claude, a local repository as origin and [a fake GitHub CLI](tests/fake-github/gh), so nothing leaves your machine. Set STUDIO_PORT if 4377 is taken.
+
+`pnpm journey` checks a running instance. Run `node tests/editor.ts` to open a fresh proposal and test mobile selection, text replacement, history and API logging. Add `--plan` for one read-only Claude request. With a running demo, `pnpm journey --live` starts a new proposal and spends two Claude requests. It covers duplicate submissions, selection, a new nested component, dismissal, reload, review, a follow-up and two undo operations. It never pushes. The publication test uses simulated Git and GitHub replies.

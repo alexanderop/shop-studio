@@ -15,7 +15,7 @@ export async function preview(root: string, proposal?: string, onRequest?: (item
   const policy = `(version 1)
  (allow default)
  (deny file-read-data (subpath ${quoted(process.env.HOME!)}))
- (allow file-read-data (subpath ${quoted(data)}) (literal ${quoted('apps/server/api.ts')}) (literal ${quoted('apps/server/api-worker.ts')}) (literal ${quoted('.')}) (subpath ${quoted(root)}) (subpath ${quoted(cache)}) (subpath ${quoted('node_modules')}) (subpath ${quoted(dirname(process.execPath))}) (literal ${quoted('package.json')}) (literal ${quoted('apps/server/preview-worker.ts')}) (literal ${quoted('apps/server/inspector.js')}) (literal ${quoted('apps/server/spots.js')}) (literal ${quoted('apps/server/locate.ts')}))
+ (allow file-read-data (subpath ${quoted(data)}) (literal ${quoted('apps/server/api.ts')}) (literal ${quoted('apps/server/api-worker.ts')}) (literal ${quoted('.')}) (subpath ${quoted(root)}) (subpath ${quoted(cache)}) (subpath ${quoted('node_modules')}) (subpath ${quoted(dirname(process.execPath))}) (literal ${quoted('package.json')}) (literal ${quoted('apps/server/preview-worker.ts')}) (literal ${quoted('apps/server/inspector.js')}) (literal ${quoted('apps/server/picker.js')}) (literal ${quoted('apps/server/spots.js')}) (literal ${quoted('apps/server/locate.ts')}))
  (deny file-write*)
  (allow file-write* (subpath ${quoted(data)}) (subpath ${quoted(cache)}) (literal "/dev/null"))
  (deny network-outbound)

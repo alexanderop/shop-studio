@@ -10,12 +10,19 @@ try {
   const shop = p.frameLocator('iframe')
   await p.locator('.branch').waitFor()
   {
-    const previous = await p.locator('.branch').textContent()
+    const previous = await p.locator('.branch').getAttribute('data-proposal')
     await click('New proposal')
     await click('Start new proposal')
-    await p.waitForFunction((old) => document.querySelector('.branch')?.textContent !== old, previous)
+    await p.waitForFunction(
+      (old) => document.querySelector('.branch')?.getAttribute('data-proposal') !== old,
+      previous,
+    )
   }
   await shop.locator('[data-product="1"]').waitFor()
+  assert.equal(await p.locator('.apiBtn').count(), 0)
+  await p.getByLabel('Project menu').click()
+  await click('Show developer details')
+  await click('Close dialog')
   await p.locator('.apiBtn').waitFor()
   await p.getByText('What should we build?').waitFor()
   await p.evaluate(() => document.fonts.ready.then(() => true))
@@ -55,7 +62,7 @@ try {
     await p.getByText('Use plan in Build').waitFor({ timeout: 90000 })
     await click('Use plan in Build')
     assert.match(await box.inputValue(), /Implement this plan/)
-    assert.equal(await p.locator('.reviewButton .count').innerText(), '0')
+    assert.equal(await p.locator('.reviewButton.primary').count(), 0)
   }
   console.log('UX checks passed')
 } finally {

@@ -16,14 +16,6 @@
       ? node
       : null
   }
-  // Where an element comes from: the line using a component, or else its own line.
-  function source(el) {
-    const node = el.closest('[data-studio-use],[data-studio-loc]')
-    if (!node) return []
-    const at = JSON.stringify(node.dataset.studioUse || node.dataset.studioLoc)
-    const same = document.querySelectorAll(`[data-studio-use=${at}],[data-studio-loc=${at}]`)
-    return [JSON.parse(at) + '#' + [...same].indexOf(node)]
-  }
   let hovered
   const box = document.createElement('div')
   box.style.cssText =
@@ -79,44 +71,10 @@
       active = false
       hovered = el
       mark(el)
-      let node = el,
-        path = [],
-        files = []
-      while (node && path.length < 7) {
-        path.unshift(
-          node.localName +
-            (node.id ? '#' + node.id : '') +
-            Array.from(node.classList)
-              .slice(0, 3)
-              .map((c) => '.' + c)
-              .join(''),
-        )
-        const file = node.__vueParentComponent?.type?.__file
-        if (file) files.push(file.split('/').pop())
-        node = node.parentElement
-      }
-      const label = (
-        el.getAttribute('aria-label') ||
-        el.innerText ||
-        el.getAttribute('alt') ||
-        el.localName
-      )
-        .trim()
-        .replace(/\s+/g, ' ')
-        .slice(0, 80)
       send({
         type: 'select',
         text: el.innerText?.trim(),
-        selection: [
-          label,
-          location.pathname,
-          innerWidth + 'px',
-          ...source(el),
-          ...new Set(files),
-          path.join(' > '),
-        ]
-          .join(' · ')
-          .slice(0, 1100),
+        selection: studioDescribe(el),
       })
     },
     true,

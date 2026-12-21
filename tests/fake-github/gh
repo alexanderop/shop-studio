@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+// Stands in for the GitHub CLI in tests/handoff.ts. One pull request, kept in a JSON file.
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+const file = process.env.FAKE_GITHUB
+const db = existsSync(file)
+  ? JSON.parse(readFileSync(file, 'utf8'))
+  : { comments: [], inline: [], reviews: [] }
+const args = process.argv.slice(2)
+const option = (name) => args[args.indexOf(name) + 1]
+const head = () =>
+  execFileSync(
+    '/usr/bin/git',
+    ['-C', process.env.FAKE_ORIGIN, 'rev-parse', 'refs/heads/' + db.pr.branch],
+    {
+      encoding: 'utf8',
+    },
+  ).trim()
+const reply = (value) => console.log(JSON.stringify(value))
+if (db.offline) {
+  console.error('error connecting to api.github.com')
+  process.exit(1)
+}
+if (args[0] === 'pr' && args[1] === 'list')
+  reply(
+    db.pr?.branch === option('--head')
+      ? [{ headRefOid: head(), baseRefName: 'main', url: db.pr.url, state: 'OPEN', body: db.pr.body }]
+      : [],
+  )
+else if (args[0] === 'pr' && args[1] === 'create') {
+  const url = 'https://github.com/' + option('--repo') + '/pull/7'
+  db.pr = {
+    url,
+    branch: option('--head'),
+    title: option('--title'),
+    body: option('--body'),
+    state: 'open',
+  }
+  writeFileSync(file, JSON.stringify(db))
+  console.log(url)
+} else if (args[0] === 'api' && args.includes('POST')) {
+  const body = option('-f').replace(/^body=/, '')
+  db.comments.push({
+    id: Date.now(),
+    user: { login: 'dev', type: 'User' },
+    body,
+    author_association: 'OWNER',
+  })
+  writeFileSync(file, JSON.stringify(db))
+  reply({})
+} else if (args[0] === 'api') {
+  const path = args[1].split('?')[0]
+  if (path.endsWith('/pulls/7'))
+    reply({ state: db.pr.state, merged_at: db.pr.merged ?? null, head: { sha: head() } })
+  else if (path.endsWith('/issues/7/comments')) reply(db.comments)
+  else if (path.endsWith('/pulls/7/comments')) reply(db.inline)
+  else if (path.endsWith('/pulls/7/reviews')) reply(db.reviews)
+  else process.exit(1)
+} else process.exit(1)

@@ -2,6 +2,7 @@
 import { computed, ref, nextTick, watch, onMounted } from 'vue'
 import {
   Layers,
+  Code2,
   Database,
   ListChecks,
   Type,
@@ -12,8 +13,8 @@ import {
   RotateCw,
   ArrowUpRight,
   ArrowUp,
-  GitPullRequest,
   GitBranch,
+  Send,
   ChevronDown,
   ChevronRight,
   MousePointer2,
@@ -28,7 +29,6 @@ import {
   X,
   Check,
   LoaderCircle,
-  FileCode2,
   ShieldCheck,
   Tag,
   Palette,
@@ -47,10 +47,16 @@ import DesignSystem from './DesignSystem.vue'
 import type { Spot } from '../../packages/core/spot'
 import type { Library } from '../../packages/core/design'
 import AgentProgress from './AgentProgress.vue'
+import HandoffStatus from './HandoffStatus.vue'
+import SendChanges from './SendChanges.vue'
+import type { Fact, Handoff } from '../../packages/core/handoff'
 type Snapshot = {
   design?: Library
   versions: { head: string; label: string; created?: number; cost?: number; widths: number[] }[]
   files: string[]
+  facts: Fact[]
+  handoff?: Handoff
+  reviewIssue: string
   project: { name: string; suggestions: { label: string; prompt: string }[] }
   proposals: { id: string; title: string | null; phase: string }[]
   planning: boolean
@@ -83,9 +89,17 @@ const online = ref(false),
   reload = ref(0),
   tab = ref('Assistant'),
   collapsed = ref(false),
-  dialog = ref(''),
-  shotWidth = ref(1440),
-  after = ref(true)
+  dialog = ref('')
+// Paths, revisions and requests stay out of the way until someone asks for them.
+const technical = ref(false)
+try {
+  technical.value = localStorage.getItem('developer') === 'on'
+} catch {}
+watch(technical, (on) => {
+  try {
+    localStorage.setItem('developer', on ? 'on' : 'off')
+  } catch {}
+})
 const frame = ref<HTMLIFrameElement>(),
   conversation = ref<HTMLElement>(),
   prompt = ref<HTMLTextAreaElement>(),
@@ -161,6 +175,7 @@ const sendable = computed(
     (busy.value ? !plan.value && online.value && !sending.value : !locked.value),
 )
 const placeholder = computed(() => {
+  if (finished.value) return 'Start a new proposal for another change.'
   if (plan.value) return 'Ask for a plan…'
   if (s.value?.phase === 'checking') return 'Describe the next change…'
   return busy.value ? 'Add to this change…' : 'Describe a change…'
@@ -183,7 +198,53 @@ async function editQueued(item: { id: string; text: string; selection: string })
 function money(value: number) {
   return value < 0.01 ? '<$0.01' : '$' + value.toFixed(2)
 }
-const finished = computed(() => ['published', 'uncertain'].includes(s.value?.phase || ''))
+// A developer has the last word on it now, or it is unclear whether sending worked.
+const finished = computed(
+  () =>
+    s.value?.phase === 'uncertain' ||
+    ['developer', 'merged', 'closed'].includes(s.value?.review?.state || ''),
+)
+const unsent = computed(
+  () => !!snapshot.value?.patch && !finished.value && s.value?.head !== s.value?.sent,
+)
+const phases: Record<string, string> = {
+  ready: 'Draft',
+  editing: 'Claude is working',
+  checking: 'Being checked',
+  review: 'Ready to send',
+  approved: 'Ready to send',
+  publishing: 'Being sent',
+  published: 'With your developer',
+  interrupted: 'Stopped',
+  uncertain: 'Needs a second look',
+}
+const title = computed(
+  () => snapshot.value?.proposals.find((p) => p.id === s.value?.proposal)?.title || 'New change',
+)
+// The shop's own button opens Studio with the element someone picked there.
+const fromShop = ref('')
+function receive() {
+  const value = new URLSearchParams(location.hash.slice(1)).get('suggest')
+  if (value === null) return
+  history.replaceState(null, '', location.pathname)
+  fromShop.value = value.slice(0, 1100) || 'Whole page'
+  arrive()
+}
+function arrive() {
+  if (!fromShop.value || !s.value) return
+  if (!s.value.messages.length && !finished.value && s.value.head === s.value.base) attach()
+  else nextTick(() => open('Suggest a change'))
+}
+function attach() {
+  close()
+  selected.value = fromShop.value
+  fromShop.value = ''
+  collapsed.value = false
+  tab.value = 'Assistant'
+  nextTick(() => prompt.value?.focus())
+}
+window.addEventListener('hashchange', receive)
+receive()
 const suggestions = computed(() =>
   (snapshot.value?.project.suggestions ?? []).map((item, i) => ({
     ...item,
@@ -239,9 +300,11 @@ watch(
     selected.value = ''
     inspecting.value = false
     plan.value = false
+    tab.value = 'Assistant'
     text.value = ''
     search.value = ''
     close()
+    arrive()
   },
 )
 window.addEventListener('message', (e) => {
@@ -326,8 +389,8 @@ async function act(action: Command['action'], value = '') {
       body: JSON.stringify(c),
     })
     if (!result.ok) throw Error(await result.text())
-    if (composed || action === 'new') {
-      if (text.value.trim() === c.text || action === 'new') text.value = ''
+    if (composed) {
+      if (text.value.trim() === c.text) text.value = ''
       selected.value = ''
       tab.value = 'Assistant'
     }
@@ -335,10 +398,6 @@ async function act(action: Command['action'], value = '') {
       selected.value = ''
       inspecting.value = false
       tab.value = 'Assistant'
-    }
-    if (action === 'new') {
-      selected.value = ''
-      inspecting.value = false
     }
     close()
     return true
@@ -391,11 +450,15 @@ function suggest(value: string) {
       ><button class="project" @click="open('Project')">
         <Store :size="16" />{{ snapshot.project.name }} <ChevronDown :size="14" />
       </button>
-      <button class="branch" @click="open('Project')" title="Saved proposals">
-        <GitBranch :size="13" />{{
-          snapshot.proposals.find((p) => p.id === s?.proposal)?.title?.slice(0, 34) || 'Draft'
-        }}
-        · {{ s.proposal.slice(9, 15) }} <ChevronDown :size="12" />
+      <button
+        class="branch"
+        :data-proposal="s.proposal"
+        @click="open('Project')"
+        title="Saved proposals"
+      >
+        <GitBranch v-if="technical" :size="13" />{{ title.slice(0, 34)
+        }}<template v-if="technical"> · {{ s.proposal.slice(9, 15) }}</template>
+        <ChevronDown :size="12" />
       </button>
       <div class="end"></div>
       <button
@@ -412,12 +475,12 @@ function suggest(value: string) {
       </button>
       <button
         class="border reviewButton"
-        :class="{ primary: changedFiles.length }"
+        :class="{ primary: unsent }"
         :disabled="sending || !snapshot.previewUrl"
         @click="open('Review')"
       >
-        <GitPullRequest :size="15" /> Review<span class="extended"> changes</span>
-        <span class="count">{{ changedFiles.length }}</span>
+        <Send :size="15" /> {{ s.pr ? 'Review' : 'Send'
+        }}<span class="extended">{{ s.pr ? ' changes' : ' to developer' }}</span>
       </button>
     </header>
     <div class="space" :class="{ showPreview: collapsed }">
@@ -530,13 +593,23 @@ function suggest(value: string) {
               :focus="snapshot.focus"
               :online="online"
             />
-            <button v-if="snapshot.patch && !locked" class="border wide" @click="open('Review')">
-              <FileCode2 :size="16" />Review {{ changedFiles.length }} changed
-              {{ changedFiles.length === 1 ? 'file' : 'files' }} <ChevronRight :size="15" />
+            <HandoffStatus
+              v-if="s.pr"
+              :state="s"
+              :unsent="unsent"
+              :issue="snapshot.reviewIssue"
+              :disabled="locked"
+              @act="act"
+            />
+            <button v-if="unsent && !locked" class="border wide" @click="open('Review')">
+              <Send :size="16" />{{
+                s.pr ? 'Review and send the update' : 'Review and send to developer'
+              }}
+              <ChevronRight :size="15" />
             </button>
           </template>
           <template v-else>
-            <div v-if="snapshot.backend || snapshot.requests.length" class="network">
+            <div v-if="technical && (snapshot.backend || snapshot.requests.length)" class="network">
               <strong class="row"><Database :size="16" /> Local API <span class="end" /> SQLite</strong>
               <p v-if="!snapshot.requests.length">Waiting for the first request…</p>
               <div v-for="req in snapshot.requests" class="request">
@@ -548,7 +621,10 @@ function suggest(value: string) {
             <h3>Proposal activity</h3>
             <p v-if="!s.activity.length">Edits and checks will appear here once you send a request.</p>
             <div class="record" v-for="line in s.activity"><Clock3 :size="14" />{{ line }}</div>
-            <p>{{ s.phase }} · {{ s.head.slice(0, 7) }}</p>
+            <p>
+              {{ phases[s.phase]
+              }}<template v-if="technical"> · {{ s.phase }} · {{ s.head.slice(0, 7) }}</template>
+            </p>
           </template>
         </div>
         <div class="bottom">
@@ -648,7 +724,11 @@ function suggest(value: string) {
               <PanelLeft :size="17" />
             </button>
             <div class="divider"></div>
-            <button v-if="snapshot.backend || snapshot.requests.length" class="apiBtn" @click="showApi">
+            <button
+              v-if="technical && (snapshot.backend || snapshot.requests.length)"
+              class="apiBtn"
+              @click="showApi"
+            >
               <Database :size="15" />API <span class="count">{{ snapshot.requests.length }}</span>
             </button>
           </div>
@@ -722,7 +802,9 @@ function suggest(value: string) {
       }"
     >
       <div class="row">
-        <h2>{{ dialog === 'Review' ? 'Review changes' : dialog }}</h2>
+        <h2>
+          {{ dialog !== 'Review' ? dialog : s.pr ? 'Send the update' : 'Send to your developer' }}
+        </h2>
         <span class="end" /><button aria-label="Close dialog" @click="close"><X :size="19" /></button>
       </div>
       <p v-if="error" class="err">{{ error }}</p>
@@ -753,12 +835,17 @@ function suggest(value: string) {
       </template>
       <template v-if="dialog === 'Project'"
         ><h3>{{ snapshot.project.name }}</h3>
-        <p>Local workspace · main</p>
-        <p>{{ s.proposal }} · {{ s.phase }}</p>
         <p>
-          Claude edits project source files in a private working copy. Review the diff before applying.
+          Claude works in a private copy. The real shop only changes when a developer accepts what you
+          send.
         </p>
-        <p>GitHub · {{ snapshot.repo || 'No origin configured' }}</p>
+        <button class="border" :aria-pressed="technical" @click="technical = !technical">
+          <Code2 :size="15" />{{ technical ? 'Hide developer details' : 'Show developer details' }}
+        </button>
+        <template v-if="technical">
+          <p>{{ s.proposal }} · {{ s.phase }} · {{ s.head.slice(0, 7) }}</p>
+          <p>GitHub · {{ snapshot.repo || 'No origin configured' }}</p>
+        </template>
         <h4>Saved proposals</h4>
         <input
           type="search"
@@ -775,15 +862,17 @@ function suggest(value: string) {
           :disabled="locked || id === s.proposal"
           @click="act('new', id)"
         >
-          <GitBranch :size="14" /><span class="saved"
-            >{{ title || 'Untitled proposal' }}<small>{{ id.slice(9, 15) }} · {{ phase }}</small></span
+          <span class="saved"
+            >{{ title || 'Untitled proposal'
+            }}<small
+              ><template v-if="technical">{{ id.slice(9, 15) }} · </template
+              >{{ phases[phase] ?? phase }}</small
+            ></span
           ></button
         ><button class="border" @click="dialog = 'New proposal'">New proposal</button></template
       >
       <template v-if="dialog === 'New proposal'"
-        ><p>
-          Start from main with a fresh conversation. The current branch and worktree will stay on disk.
-        </p>
+        ><p>Start from the current shop with a fresh conversation. Your work here stays saved.</p>
         <button class="primary" :disabled="locked || s.phase === 'uncertain'" @click="act('new')">
           Start new proposal
         </button></template
@@ -845,68 +934,29 @@ function suggest(value: string) {
           </div>
         </div>
       </template>
-      <template v-if="dialog === 'Review'">
-        <p v-if="!snapshot.patch">
-          {{
-            locked
-              ? 'Waiting for the current request to finish…'
-              : 'No changes yet. Ask Claude to make a change first.'
-          }}
+      <SendChanges
+        v-if="dialog === 'Review'"
+        :key="s.head"
+        :state="s"
+        :shots="snapshot.shots"
+        :patch="snapshot.patch"
+        :files="changedFiles"
+        :facts="snapshot.facts"
+        :handoff="snapshot.handoff"
+        :repo="snapshot.repo"
+        :disabled="locked"
+        @act="act"
+      />
+      <template v-if="dialog === 'Suggest a change'">
+        <p>
+          You picked <b>{{ fromShop.split(' · ')[0] }}</b> in the shop. Is this a new change, or part of
+          “{{ title.slice(0, 60) }}”?
         </p>
-        <template v-else>
-          <p>{{ changedFiles.join(', ') }} · {{ s.head.slice(0, 7) }} · {{ s.phase }}</p>
-          <div v-if="snapshot.shots.length" class="row toggles">
-            <button
-              v-for="(v, i) in ['Before', 'After']"
-              :class="{ active: after === !!i }"
-              @click="after = !!i"
-            >
-              {{ v }}</button><span class="end" /><button
-              v-for="w in [1440, 390]"
-              :class="{ active: shotWidth === w }"
-              @click="shotWidth = w"
-            >
-              {{ w }}px
-            </button>
-          </div>
-          <div class="capture" v-if="snapshot.shots.length">
-            <img
-              :style="{ maxWidth: shotWidth + 'px' }"
-              :src="'/shot/' + snapshot.shots[after ? 1 : 0] + '-' + shotWidth + '.png'"
-              @load="scrollCapture"
-              alt="Verified application screenshot"
-            />
-          </div>
-          <div class="record" v-for="check in s.checks"><Check :size="15" />{{ check }}</div>
-          <details>
-            <summary>Source diff</summary>
-            <pre><span v-for="line in snapshot.patch.split('\n')" :class="{added:line.startsWith('+'),removed:line.startsWith('-')}">{{line+'\n'}}</span></pre>
-          </details>
-          <p v-if="!snapshot.repo">
-            Apply saves approval on this proposal. Main stays unchanged. Connect a GitHub origin to
-            create a draft PR.
-          </p>
-          <p v-else>{{ snapshot.repo }} · {{ s.proposal }} → main</p>
-          <button
-            :disabled="locked"
-            v-if="s.phase === 'review' && s.verified === s.head && snapshot.shots.length"
-            class="primary"
-            @click="act('approve')"
-          >
-            Apply changes
-          </button>
-          <button
-            v-else-if="(s.phase === 'approved' || s.phase === 'uncertain') && snapshot.shots.length"
-            class="primary"
-            :disabled="!s.destination || locked"
-            @click="act('publish')"
-          >
-            {{ s.phase === 'uncertain' ? 'Check publication' : 'Create draft PR' }}
-          </button>
-          <a v-else-if="s.pr" :href="s.pr" target="_blank" rel="noopener">View draft PR ↗</a>
-          <button v-else class="primary" :disabled="locked" @click="act('verify')">Run checks</button>
-        </template></template
-      >
+        <button class="primary" :disabled="locked || s.phase === 'uncertain'" @click="act('new')">
+          Start a new change
+        </button>
+        <button v-if="!finished" class="border" @click="attach">Add to this one</button>
+      </template>
     </dialog>
   </div>
   <div class="loading" v-else>Connecting to Shop Studio…</div>

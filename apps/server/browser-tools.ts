@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { Schema as S } from 'effect'
 import { Question } from '../../packages/core/proposal.ts'
 import { Working } from '../../packages/core/spot.ts'
+import { Handoff } from '../../packages/core/handoff.ts'
 const url = process.argv[2]
 if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) throw Error('Missing local preview')
 const tools = [
@@ -62,6 +63,39 @@ const tools = [
         },
       },
       required: ['question', 'options'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'handoff',
+    description:
+      'Describe the finished change. Call it once, after your last file change. Cover the whole proposal so far, including earlier requests that are still part of it, not only the latest one. The user checks this text and a developer receives it as the pull request.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: {
+          type: 'string',
+          minLength: 3,
+          maxLength: 80,
+          description: 'What users get, in plain words, imperative, e.g. "Show the age limit on beer"',
+        },
+        summary: {
+          type: 'string',
+          minLength: 3,
+          maxLength: 600,
+          description:
+            'What changed for users, in 1 to 3 plain sentences. No file names or code. Mention anything you decided yourself or left out.',
+        },
+        criteria: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 8,
+          items: { type: 'string', minLength: 3, maxLength: 200 },
+          description:
+            'Statements someone can check by using the page, e.g. "Beer cards show 16+ below the price". Only what was asked for, one behavior each.',
+        },
+      },
+      required: ['title', 'summary', 'criteria'],
       additionalProperties: false,
     },
   },
@@ -121,6 +155,10 @@ async function call(name: string, args: unknown) {
   if (name === 'working_on') {
     if (!S.is(Working)(args)) throw Error('Provide file, from, to, done and what')
     return [{ type: 'text', text: 'Noted.' }]
+  }
+  if (name === 'handoff') {
+    if (!S.is(Handoff)(args)) throw Error('Provide title, summary and 1 to 8 criteria within the limits')
+    return [{ type: 'text', text: 'Saved. The user can edit it before sending.' }]
   }
   if (name === 'api') {
     if (!args || typeof args !== 'object' || !('path' in args) || typeof args.path !== 'string')

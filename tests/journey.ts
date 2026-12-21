@@ -14,10 +14,13 @@ try {
   if (!process.argv.includes('--live')) process.exitCode = 0
   else {
     const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
-    const previous = await page.locator('.branch').textContent()
+    const previous = await page.locator('.branch').getAttribute('data-proposal')
     await click('New proposal')
     await click('Start new proposal')
-    await page.waitForFunction((old) => document.querySelector('.branch')?.textContent !== old, previous)
+    await page.waitForFunction(
+      (old) => document.querySelector('.branch')?.getAttribute('data-proposal') !== old,
+      previous,
+    )
     await beer.waitFor()
     let duplicateChecked = false
     await page.route('**/command', async (route) => {
@@ -56,12 +59,12 @@ try {
     await page.screenshot({ path: '.studio/edited.png' })
     await page.locator('.wide').first().click()
     await click('Before')
-    await click('390px')
+    await click('Phone')
     await click('After')
     await page.locator('summary').click()
     assert.match(await page.locator('pre').innerText(), /components\/Welcome.vue/)
-    await click('Apply changes')
-    await page.getByText('Applied to this proposal only.', { exact: false }).waitFor()
+    await page.getByLabel('Check 1', { exact: true }).waitFor()
+    await click('Close dialog')
     await send('Change only the message in the bar you just created to exactly "Today only".')
     await verified.nth(1).waitFor({ timeout: 320000 })
     await shop.getByText('Today only', { exact: true }).waitFor()
@@ -72,7 +75,7 @@ try {
     await page.getByText('Original files restored.', { exact: false }).waitFor()
     await shop.getByText('Fresh arrivals', { exact: true }).waitFor({ state: 'detached' })
     console.log(
-      'Passed: picker, duplicate commands, multi-file edit, dismissal, reload, review, approval, follow-up, two undos.',
+      'Passed: picker, duplicate commands, multi-file edit, dismissal, reload, review, follow-up, two undos.',
     )
   }
 } finally {

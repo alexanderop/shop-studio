@@ -6,7 +6,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 const [root, cacheDir, data, live] = process.argv.slice(2)
 const script = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8')
-const inspector = script('./inspector.js') + script('./spots.js')
+const inspector =
+  ';(() => {\n' + script('./picker.js') + script('./inspector.js') + '})()\n' + script('./spots.js')
 const vite = await createServer({
   root,
   cacheDir,

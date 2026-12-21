@@ -1,0 +1,14 @@
+#!/bin/sh
+# Real Git, except that "origin" is a local repository. Used by tests/handoff.ts.
+network=
+for arg in "$@"; do
+  case "$arg" in push | fetch | ls-remote) network=1 ;; esac
+done
+if [ -n "$network" ]; then
+  for arg in "$@"; do
+    shift
+    [ "$arg" = origin ] && arg="${FAKE_ORIGIN:?}"
+    set -- "$@" "$arg"
+  done
+fi
+exec /usr/bin/git "$@"

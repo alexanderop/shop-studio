@@ -54,14 +54,17 @@ try {
   }
   const step = (name: string) => console.log('✓', name)
 
-  const previous = await page.locator('.branch').textContent()
+  const previous = await page.locator('.branch').getAttribute('data-proposal')
   await button('New proposal').click()
   // Studio clears the composer once this command returns.
   const opened = page.waitForResponse('**/command')
   await button('Start new proposal').click()
   await opened
   await page.waitForTimeout(500)
-  await page.waitForFunction((old) => document.querySelector('.branch')?.textContent !== old, previous)
+  await page.waitForFunction(
+    (old) => document.querySelector('.branch')?.getAttribute('data-proposal') !== old,
+    previous,
+  )
 
   await send('title "One"')
   await title('One')

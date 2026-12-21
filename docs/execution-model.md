@@ -10,9 +10,11 @@
 | Editing | Current writer exits successfully with inspectable changes | Verifying, pin local commit and schedule checks |
 | Editing | No changes | Ready, record empty result |
 | Verifying | Results recorded | Review, display failures too |
-| Review | Owner applies complete passing revision | Approved, bind approval to candidate and evidence |
-| Approved | Owner requests PR and preflight still matches | Publishing, freeze and persist destination and intent |
+| Review | Owner sends the complete passing revision to the shown repository | Publishing, bind approval to candidate and evidence, freeze and persist destination and intent |
+| Publishing | Preflight fails before any write | Review, nothing was sent |
 | Publishing | Remote head and draft PR confirmed | Published, persist URL and head |
+| Published | Owner edits or answers feedback while the remote head is still ours | Editing, later sends add commits to the same PR |
+| Any with a PR | A developer pushed, merged or closed it | Published, no further edits |
 | Any editable state | Discard with no active worker or publication | Archived, retain audit trail and clean only owned resources |
 
 Track preview health separately. A broken frame does not mean the writing process has ended. A cancelled edit moves through Stopping until the child and descendants exit. Keep partial edits in Needs review. A failed preparation can retry after reconciling its path. A failed verification can rerun against the same commit. A failed or uncertain publication stays locked until reconciliation.

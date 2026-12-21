@@ -57,7 +57,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (pointing) return
   if (text.includes('Request: point')) {
     pointing = true
-    const line = readFileSync('App.vue', 'utf8').split('\n').findIndex((l) => l.includes('<h1>')) + 1
+    const line =
+      readFileSync('App.vue', 'utf8')
+        .split('\n')
+        .findIndex((l) => l.includes('<h1>')) + 1
     setTimeout(() => {
       tool('mcp__studio__working_on', {
         file: 'App.vue',
@@ -75,7 +78,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     return void setTimeout(() => finish('Done pointing.'), 8000)
   }
   if (text.includes('Request: hidden')) {
-    const line = readFileSync('App.vue', 'utf8').split('\n').findIndex((l) => l.includes('Your cart<')) + 1
+    const line =
+      readFileSync('App.vue', 'utf8')
+        .split('\n')
+        .findIndex((l) => l.includes('Your cart<')) + 1
     return void tool('mcp__studio__working_on', {
       file: 'App.vue',
       from: line,
@@ -94,6 +100,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (text.includes('Request: break'))
     appendFileSync('main.ts', `\nconst broken: '${/unfixable/.exec(text)?.[0] ?? 'fixable'}' = 'x'\n`)
   if (title) retitle(title)
+  if (title)
+    tool('mcp__studio__handoff', {
+      title: 'Show ' + title + ' as the title',
+      summary: 'The shop title now reads ' + title + '.',
+      criteria: ['The title reads ' + title],
+    })
   finish((steering ? 'Took your message into account. ' : '') + 'Done ' + (title ?? ''))
 })
 process.stdin.on('end', () => process.exit())
