@@ -68,7 +68,7 @@ export function apply(s: Proposal, root: string) {
   const target = join(cwd, project.source)
   if (realpathSync(target) !== join(realpathSync(cwd), project.source))
     throw Error('Unexpected workspace path')
-  syncTree(target, sources(root))
+  syncTree(target, sources(root), true)
   git(cwd, 'add', '-A', '--', project.source)
   const paths = git(cwd, 'diff', '--cached', '--name-only', '--no-renames').split('\n').filter(Boolean)
   if (!paths.length) return s.head

@@ -10,12 +10,13 @@ export function allowed(name: string) {
     )
   )
 }
-export function sources(root: string) {
+export function sources(root: string, worktree = false) {
   const files = new Map<string, Buffer>()
   let total = 0
   function visit(rel: string) {
     for (const part of readdirSync(join(root, rel))) {
       const name = rel ? rel + '/' + part : part
+      if (worktree && name === 'vite.config.ts') continue
       const path = join(root, name)
       const stat = lstatSync(path)
       if (stat.isDirectory() && !part.startsWith('.') && part !== 'node_modules' && name.length < 240) {
@@ -41,8 +42,8 @@ export function sources(root: string) {
   if (!files.has('index.html')) throw Error('The preview needs index.html.')
   return files
 }
-export function syncTree(target: string, files: Map<string, Buffer>) {
-  const current = sources(target)
+export function syncTree(target: string, files: Map<string, Buffer>, worktree = false) {
+  const current = sources(target, worktree)
   for (const name of current.keys()) if (!files.has(name)) unlinkSync(join(target, name))
   for (const [name, bytes] of files) {
     if (current.get(name)?.equals(bytes)) continue

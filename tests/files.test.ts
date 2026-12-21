@@ -37,3 +37,15 @@ it('round trips a new directory, deletion and edit and refuses linked files', ()
     rmSync(root, { recursive: true, force: true })
   }
 })
+it('preserves trusted configuration without accepting it from the agent', () => {
+  const root = mkdtempSync(join(tmpdir(), 'studio-test-'))
+  try {
+    writeFileSync(join(root, 'index.html'), 'hello')
+    writeFileSync(join(root, 'vite.config.ts'), 'trusted')
+    expect(() => sources(root)).toThrow()
+    syncTree(root, new Map([['index.html', Buffer.from('updated')]]), true)
+    expect(() => sources(root)).toThrow(/vite.config.ts/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

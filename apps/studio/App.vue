@@ -225,7 +225,7 @@ function suggest(value: string) {
       <span class="branch"><GitBranch :size="13" />{{ s.proposal.slice(0, 17) }}</span>
       <div class="end"></div>
       <span class="status"><i :class="{ offline: !online }" />{{ online ? 'Local' : 'Offline' }}</span>
-      <button class="border" @click="open('Review')">
+      <button class="border" :disabled="sending || !snapshot.previewUrl" @click="open('Review')">
         <GitPullRequest :size="15" /> Review changes
         <span class="count">{{ changedFiles.length }}</span>
       </button>

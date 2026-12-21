@@ -1,10 +1,10 @@
 # Shop Studio
 
-A local learning project for proposing changes to Grove Market's Vue product cards. The studio controls the edit, preview and review lifecycle. Claude Code chooses a validated layout. The application writes real Vue source into a proposal worktree.
+A local workspace for editing a real Vue application with Claude Code. The included project is Grove Market. The editor knows about source files, rendered elements, revisions and checks. Project-specific suggestions and acceptance tests live in [the trusted project configuration](studio.config.ts).
 
-## Try it
+## Start
 
-Use the main checkout with Node 26.15.1, pnpm 12, Git with a local author configured and the signed-in Claude CLI. Tested on macOS with Claude Code 2.1.346. Run from this directory.
+Use the main checkout on macOS with Git, Node 26.15.1, pnpm 12, sandbox-exec and a signed-in Claude CLI supporting restricted mode. Tested with Claude Code 2.1.346.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -12,25 +12,26 @@ pnpm exec playwright install chromium
 pnpm dev
 ```
 
-Open [the studio](http://127.0.0.1:4177). Click **Select**, then click Helles Lager. Choose **Add an age warning** and send it. The selected product provides context for a shared card change. Watch the preview and open **Activity** for progress. Check the beer, alcohol-free alternative, discounted wine and cart. The catalog labels are synthetic demo data.
+Open [Shop Studio](http://127.0.0.1:4177). Click **Select** and choose any visible element or describe a change directly. For example, ask for a dismissible welcome notice in a new Vue component. Use **Activity** to follow reads, edits and checks. Ask for a follow-up such as “Make it remember when I dismiss it.” Use **Review changes** to compare screenshots, read the full diff and approve that revision. Undo restores the previous source tree and resets Claude's session.
 
-**Review changes** shows the Git diff and captured before/after pages at two sizes. **Apply changes** records local approval of the tested commit. It never merges into main. Undo creates a restoring commit and invalidates the approval. Use the project menu to switch proposals or the plus button to start from the current local main. Only one proposal is active across tabs.
+**Apply changes** records approval in this proposal. It leaves main alone. **Create draft PR** is a separate action requiring a GitHub origin, gh authentication and matching remote main. A lost create response enters reconciliation. No merge or deploy. A change to a proposal invalidates previous verification and approval. Opening an older proposal may require running the new checks again.
 
-## What's implemented
+## Trace a request
 
-- [Domain rules](packages/core/proposal.ts) and [Vue generator](packages/core/card.ts). You can remove or restore favorites across the catalog. Editable fields include age, origin, brand, volume, name and price, with ordering and style controls. Unrestricted site editing and runtime plugins are out of scope.
-- [CLI adapter](apps/server/claude.ts). Each request uses a fresh tool-free Claude invocation with current layout and selected item. Your prompt and that context go to Claude and count against your plan. Chat history stays in the local database. No subscription tokens are read by Studio.
-- [Coordinator](apps/server/main.ts). Validated commands, durable request receipts, one active proposal, WebSocket updates and recovery after interruption. Progress is reported at milestones. A disconnected browser can reconnect.
-- [Git adapter](apps/server/git.ts) and [checks](apps/server/check.ts). Local worktrees, pinned revision screenshots and Chromium checks. The editable preview uses Vite HMR. The studio itself is built at startup. Restart after changing studio code.
-- [Research and intended architecture](docs/vision.md). These notes include future safeguards beyond this prototype.
+1. [The picker](apps/server/inspector.js) is injected in development. It sends a short visible label, route, viewport, DOM path and Vue component filenames when available. It cannot grant permissions. [Studio](apps/studio/App.vue) checks the source frame, origin and generation.
+2. [The coordinator](apps/server/main.ts) accepts validated commands, checks versions, persists receipts in SQLite and broadcasts authoritative snapshots. One active proposal is shared between tabs. A browser disconnect leaves work running.
+3. [Claude](apps/server/claude.ts) runs in a source-only copy of the active revision. Restricted mode enables Read, Glob, Grep, Edit and Write. [Three local MCP tools](apps/server/browser-tools.ts) provide a TypeScript check, Chromium inspection with an optional click and removal of a single source file. Each inspection opens a fresh browser. Claude has no shell or publishing tool. Prompts, source content Claude reads and requested preview screenshots go to the configured Claude service and count toward usage. Claude persists its conversation locally for follow-ups.
+4. [The preview](apps/server/preview.ts) runs Vite in a separate process with a macOS sandbox profile. Changes appear through HMR. [Source validation](apps/server/files.ts) checks file types, sizes, links and paths. [Git](apps/server/git.ts) copies the complete accepted tree into the proposal worktree, tracks additions, deletions and edits, then commits locally.
+5. [Independent verification](apps/server/check.ts) extracts pinned revisions, checks TypeScript and opens both versions at 1440 and 390 pixels. The operator's project checks run outside the editable tree. Failed checks keep the diff available and block approval. Ask Claude to fix the issue or undo. Passing checks alone cannot establish that every requested behavior was implemented.
+6. State, working copies and screenshots are local under the ignored .studio folder. On an interrupted edit the last committed version is restored for preview. Previous working copies are preserved under live-…-previous-… for inspection. No interrupted prompt is automatically replayed. Keep the directory while its Git worktrees are registered.
 
-## Publishing and limits
+## Scope
 
-GitHub publication is optional. It requires a matching GitHub origin and authenticated gh CLI. Remote main must match the proposal base. Configure the destination before approving. Only **Create draft PR** requests a push and draft. A lost response triggers reconciliation on a subsequent check. If the result stays uncertain, inspect the remote before continuing. Publication was tested with simulated Git and GitHub responses only.
+This version targets a trusted local Vue 3/Vite source tree in this Git checkout, with a tracked index.html and dependencies installed by the owner. Change project.source, name, suggestions and check in studio.config.ts for another compatible app. Start a new proposal after changing the base. Use a separate checkout and database for a different project. Studio uses its own Vite configuration. Repository build scripts, dependency installation, backend changes, arbitrary commands and binary assets are outside the agent's tool set. The current text limits are 250 files, 256 KB per file and 750 KB total.
 
-Keep this prototype on loopback with the trusted demo repository. Git worktrees and local previews share the owner's machine and are not sandboxes. No multi-user access, remote hosting or support for arbitrary repositories. The studio stores prompts, screenshots, SQLite data and worktrees under the ignored .studio directory. Don't delete this directory while worktrees are registered. Unknown changes are preserved and block further edits. Inspect them on disk or create a fresh proposal.
+Use synthetic data and trusted projects. The local process restrictions are defense in depth. This is not a hardened environment for hostile code, a public service or a multi-user security boundary. Existing design notes in [docs](docs/vision.md) describe research and future safeguards.
 
-## Checks
+## Verification
 
 ```sh
 pnpm check
@@ -39,8 +40,4 @@ pnpm run build
 pnpm journey
 ```
 
-The last command checks the running app. Pass the flag below to create a fresh local test proposal, spend one Claude request, exercise duplicate submissions, check the change, approve locally and undo. It never publishes.
-
-```sh
-pnpm journey --live
-```
+The last command checks a running instance. With a running demo, `pnpm journey --live` starts a new proposal and spends two Claude requests. It covers duplicate submissions, selection, a new nested component, dismissal, reload, review, local approval, a follow-up and two undo operations. It never pushes. The publication test uses simulated Git and GitHub replies.
