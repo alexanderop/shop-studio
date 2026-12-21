@@ -1,5 +1,7 @@
 # Shop Studio
 
+![Shop Studio: a request in the assistant on the left, and the live shop with the element Claude is working on marked](docs/images/editor.png)
+
 A local workspace for editing a real Vue application with Claude Code. The included project is Grove Market. The editor knows about source files, rendered elements, revisions and checks. Project-specific suggestions and acceptance tests live in [the trusted project configuration](studio.config.ts).
 
 ## Start
@@ -24,6 +26,10 @@ The requester decides whether the change **behaves** as they want. A developer d
 2. The developer **comments** on GitHub. The comment appears in Studio within about 20 seconds. **Let Claude fix it** works on the same change, and **Send update** adds a commit and a comment to the same PR. A comment that needs no work can be marked as done.
 3. Or the developer **takes over**. As soon as they push a commit, Studio locks the change. It never overwrites their work.
 4. The requester sees **In review**, **Approved** and **Accepted**. Accepted means merged. Studio does not know when your next release goes live.
+
+| Send it with checks a developer can follow                                                                 | Their reply comes back to the editor                                                                  |
+| ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| ![Dialog with before and after screenshots, a summary, a name and acceptance checks](docs/images/send.png) | ![Review status with a developer comment and a button to let Claude fix it](docs/images/feedback.png) |
 
 Studio never merges or deploys. Details worth knowing:
 
