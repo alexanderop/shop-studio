@@ -35,10 +35,12 @@ import {
   CornerDownLeft,
 } from 'lucide-vue-next'
 import type { Proposal, Command } from '../../packages/core/proposal'
-import { products } from '../storefront/catalog'
+
 import '@fontsource-variable/inter'
 import './style.css'
 type Snapshot = {
+  files: string[]
+  project: { name: string; suggestions: { label: string; prompt: string }[] }
   proposals: string[]
   state: Proposal
   previewUrl: string
@@ -48,19 +50,14 @@ type Snapshot = {
   shots: string[]
 }
 const snapshot = ref<Snapshot>()
-const changedFiles = computed(() =>
-  Array.from(
-    (snapshot.value?.patch ?? '').matchAll(/^diff --git a\/apps\/storefront\/([^ ]+) b\//gm),
-    (m) => m[1],
-  ),
-)
+const changedFiles = computed(() => snapshot.value?.files ?? [])
 const s = computed(() => snapshot.value?.state)
 const online = ref(false),
   sending = ref(false),
   text = ref(''),
   error = ref(''),
   inspecting = ref(false),
-  selected = ref(0),
+  selected = ref(''),
   mode = ref('Desktop'),
   reload = ref(0),
   tab = ref('Assistant'),
@@ -95,13 +92,13 @@ const generation = computed(() => s.value?.proposal + '-' + reload.value)
 const src = computed(() =>
   snapshot.value?.previewUrl
     ? snapshot.value.previewUrl +
-      '?studio=' +
+      '?picker=' +
       encodeURIComponent(location.origin) +
       '&generation=' +
       generation.value
     : '',
 )
-const picked = computed(() => products.find((p) => p.id === selected.value))
+const picked = computed(() => selected.value.split(' · ')[0])
 const locked = computed(
   () =>
     ['editing', 'checking', 'publishing'].includes(s.value?.phase || '') ||
@@ -109,20 +106,12 @@ const locked = computed(
     !online.value,
 )
 const finished = computed(() => ['published', 'uncertain'].includes(s.value?.phase || ''))
-const suggestions = [
-  {
-    icon: ShieldCheck,
-    label: 'Add an age warning',
-    prompt:
-      'Add an age restriction badge below the price on alcoholic product cards. Use the existing catalog age label.',
-  },
-  {
-    icon: Tag,
-    label: 'Show country of origin',
-    prompt: 'Show the country of origin alongside the brand and volume.',
-  },
-  { icon: Palette, label: 'Highlight product prices', prompt: 'Make the price larger and dark green.' },
-]
+const suggestions = computed(() =>
+  (snapshot.value?.project.suggestions ?? []).map((item, i) => ({
+    ...item,
+    icon: [ShieldCheck, Tag, Palette][i % 3],
+  })),
+)
 function inspect() {
   if (src.value)
     frame.value?.contentWindow?.postMessage(
@@ -134,7 +123,7 @@ watch([inspecting, selected], inspect)
 watch(
   () => s.value?.proposal,
   () => {
-    selected.value = 0
+    selected.value = ''
     inspecting.value = false
     close()
   },
@@ -148,8 +137,8 @@ window.addEventListener('message', (e) => {
   )
     return
   if (e.data.type === 'ready') inspect()
-  if (e.data.type === 'select' && inspecting.value && products.some((p) => p.id === e.data.id)) {
-    selected.value = e.data.id
+  if (e.data.type === 'select' && inspecting.value && typeof e.data.selection === 'string') {
+    selected.value = e.data.selection.slice(0, 1100)
     inspecting.value = false
     collapsed.value = false
     tab.value = 'Assistant'
@@ -173,8 +162,7 @@ watch(
 )
 function scrollCapture(e: Event) {
   const image = e.target
-  if (image instanceof HTMLImageElement && image.parentElement)
-    image.parentElement.scrollTop = shotWidth.value === 390 ? 270 : 100
+  if (image instanceof HTMLImageElement && image.parentElement) image.parentElement.scrollTop = 0
 }
 function open(name: string) {
   dialog.value = name
@@ -192,7 +180,7 @@ async function act(action: Command['action'], proposal = '') {
     version: s.value.version,
     id: crypto.randomUUID(),
     text: action === 'new' ? proposal : text.value.trim(),
-    product: selected.value,
+    selection: selected.value,
   }
   if (action === 'prompt' && !c.text) return
   error.value = ''
@@ -209,7 +197,7 @@ async function act(action: Command['action'], proposal = '') {
       tab.value = 'Assistant'
     }
     if (action === 'new') {
-      selected.value = 0
+      selected.value = ''
       inspecting.value = false
     }
     close()
@@ -232,7 +220,7 @@ function suggest(value: string) {
       </button>
       <span class="slash">/</span
       ><button class="project" @click="open('Project')">
-        <Store :size="16" />Grove Market <ChevronDown :size="14" />
+        <Store :size="16" />{{ snapshot.project.name }} <ChevronDown :size="14" />
       </button>
       <span class="branch"><GitBranch :size="13" />{{ s.proposal.slice(0, 17) }}</span>
       <div class="end"></div>
@@ -264,7 +252,8 @@ function suggest(value: string) {
               <div class="spark"><Sparkles :size="24" fill="#7954dc" stroke-width="1.5" /></div>
               <h1>What would you like <br />to change?</h1>
               <p>
-                Describe a change to your product cards, or select one in the preview to get started.
+                Describe a change to your app, or select an element in the preview to show Claude where
+                to start.
               </p>
               <h4>Try a suggestion</h4>
               <button
@@ -286,7 +275,8 @@ function suggest(value: string) {
               <LoaderCircle :size="16" class="spin" />{{ s.activity.at(-1) || 'Preparing workspace…' }}
             </div>
             <button v-if="snapshot.patch && !locked" class="border wide" @click="open('Review')">
-              <FileCode2 :size="16" />Review {{ changedFiles.join(', ') }} <ChevronRight :size="15" />
+              <FileCode2 :size="16" />Review {{ changedFiles.length }} changed
+              {{ changedFiles.length === 1 ? 'file' : 'files' }} <ChevronRight :size="15" />
             </button>
           </template>
           <template v-else
@@ -302,8 +292,8 @@ function suggest(value: string) {
             <Undo2 :size="14" /> Undo last edit
           </button>
           <div class="composer">
-            <button v-if="picked" class="chip" @click="selected = 0">
-              <MousePointerSquareDashed :size="14" /> {{ picked.name }} · Product card <X :size="13" />
+            <button v-if="picked" class="chip" @click="selected = ''">
+              <MousePointerSquareDashed :size="14" /> {{ picked.slice(0, 32) }} <X :size="13" />
             </button>
             <textarea
               ref="prompt"
@@ -316,7 +306,7 @@ function suggest(value: string) {
             ></textarea>
             <div class="row">
               <button
-                title="Select a product card"
+                title="Select an element"
                 :class="{ active: inspecting }"
                 @click="inspecting = !inspecting"
               >
@@ -344,7 +334,7 @@ function suggest(value: string) {
           </div>
           <div class="foot">
             <span class="claude">✳</span>Claude Code<span class="end"></span
-            ><span v-if="picked">Shared card layout</span><span v-else>Enter to send ↵</span>
+            ><span v-if="picked">Selection attached</span><span v-else>Enter to send ↵</span>
           </div>
         </div>
       </aside>
@@ -386,13 +376,13 @@ function suggest(value: string) {
           <p v-if="snapshot.issue" class="err">{{ snapshot.issue }}</p>
           <iframe
             v-else-if="src"
-            title="Grove storefront"
+            title="Application preview"
             ref="frame"
             :class="[mode, { selecting: inspecting }]"
             :src="src"
             sandbox="allow-scripts allow-same-origin"
           />
-          <div v-if="inspecting" class="tip">Choose a product card in the preview</div>
+          <div v-if="inspecting" class="tip">Choose an element in the preview</div>
         </div>
       </section>
     </div>
@@ -403,12 +393,11 @@ function suggest(value: string) {
       </div>
       <p v-if="error" class="err">{{ error }}</p>
       <template v-if="dialog === 'Project'"
-        ><h3>Grove Market</h3>
-        <p>Local grocery storefront · main</p>
+        ><h3>{{ snapshot.project.name }}</h3>
+        <p>Local workspace · main</p>
         <p>{{ s.proposal }} · {{ s.phase }}</p>
         <p>
-          Claude Code can change product card fields, their order, and typography. Changes apply across
-          the catalog.
+          Claude edits project source files in a private working copy. Review the diff before applying.
         </p>
         <p>GitHub · {{ snapshot.repo || 'No origin configured' }}</p>
         <h4>Saved proposals</h4>
@@ -431,7 +420,7 @@ function suggest(value: string) {
         </button></template
       >
       <template v-if="dialog === 'Review'">
-        <p v-if="!snapshot.patch">No changes yet. Ask Claude to edit a product card first.</p>
+        <p v-if="!snapshot.patch">No changes yet. Ask Claude to make a change first.</p>
         <template v-else>
           <p>{{ changedFiles.join(', ') }} · {{ s.head.slice(0, 7) }} · {{ s.phase }}</p>
           <div v-if="snapshot.shots.length" class="row toggles">
@@ -453,7 +442,7 @@ function suggest(value: string) {
               :style="{ maxWidth: shotWidth + 'px' }"
               :src="'/shot/' + snapshot.shots[after ? 1 : 0] + '-' + shotWidth + '.png'"
               @load="scrollCapture"
-              alt="Verified storefront screenshot"
+              alt="Verified application screenshot"
             />
           </div>
           <div class="record" v-for="check in s.checks"><Check :size="15" />{{ check }}</div>

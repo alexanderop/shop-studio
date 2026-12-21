@@ -1,0 +1,55 @@
+import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync, realpathSync } from 'node:fs'
+import { resolve, dirname } from 'node:path'
+import { createInterface } from 'node:readline'
+import { dir } from './git.ts'
+export async function preview(root: string) {
+  const cache = mkdtempSync(resolve(dir, 'cache-'))
+  const quoted = (path: string) => JSON.stringify(realpathSync(path))
+  const policy = `(version 1)
+ (allow default)
+ (deny file-read-data (subpath ${quoted(process.env.HOME!)}))
+ (allow file-read-data (literal ${quoted('.')}) (subpath ${quoted(root)}) (subpath ${quoted(cache)}) (subpath ${quoted('node_modules')}) (subpath ${quoted(dirname(process.execPath))}) (literal ${quoted('package.json')}) (literal ${quoted('apps/server/preview-worker.ts')}) (literal ${quoted('apps/server/inspector.js')}))
+ (deny file-write*)
+ (allow file-write* (subpath ${quoted(cache)}) (literal "/dev/null"))
+ (deny network-outbound)
+ (deny process-exec)
+ (allow process-exec (literal ${quoted(process.execPath)}))`
+  const child = spawn(
+    '/usr/bin/sandbox-exec',
+    ['-p', policy, process.execPath, resolve('apps/server/preview-worker.ts'), root, cache],
+    { env: { PATH: dirname(process.execPath), HOME: cache, TMPDIR: cache } },
+  )
+  let err = ''
+  child.stderr.on('data', (b) => (err = (err + String(b)).slice(-1600)))
+  const done = new Promise<void>((ok) =>
+    child.once('close', () => {
+      rmSync(cache, { recursive: true, force: true })
+      ok()
+    }),
+  )
+  const close = async () => {
+    child.kill('SIGKILL')
+    await done
+  }
+  try {
+    const url = await new Promise<string>((ok, fail) => {
+      const timer = setTimeout(() => fail(Error('Preview startup timed out. ' + err)), 20000)
+      child.once('error', fail)
+      child.once('close', () => {
+        clearTimeout(timer)
+        fail(Error('Preview stopped. ' + err))
+      })
+      createInterface({ input: child.stdout }).on('line', (line) => {
+        if (/^STUDIO_READY http:\/\/127\.0\.0\.1:\d+\/$/.test(line)) {
+          clearTimeout(timer)
+          ok(line.split(' ')[1])
+        }
+      })
+    })
+    return { url, close, root }
+  } catch (e) {
+    await close()
+    throw e
+  }
+}

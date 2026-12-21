@@ -3,8 +3,7 @@ import { fresh } from '../packages/core/proposal'
 const { exec } = vi.hoisted(() => ({ exec: vi.fn() }))
 vi.mock('node:child_process', () => ({ execFileSync: exec }))
 import { publish } from '../apps/server/git'
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
-import { renderCard, initial } from '../packages/core/card'
+import { mkdirSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 it('recovers a lost GitHub reply without a second create or push', () => {
   const s = fresh(randomUUID(), 'base')
@@ -12,7 +11,6 @@ it('recovers a lost GitHub reply without a second create or push', () => {
   s.destination = 'owner/shop'
   const path = '.studio/' + s.proposal
   mkdirSync(path + '/apps/storefront', { recursive: true })
-  writeFileSync(path + '/apps/storefront/ProductCard.vue', renderCard(initial))
   let pushed = false,
     created = false,
     marked = false

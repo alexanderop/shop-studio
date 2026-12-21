@@ -1,0 +1,114 @@
+// A small, fixed MCP surface. No URL, script or command is supplied by the agent.
+import { createInterface } from 'node:readline'
+import { sources } from './files.ts'
+import { unlinkSync } from 'node:fs'
+import { chromium } from 'playwright'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
+const url = process.argv[2]
+if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) throw Error('Missing local preview')
+const tools = [
+  {
+    name: 'remove',
+    description: 'Delete one existing project source file by relative path. Never deletes directories.',
+    inputSchema: {
+      type: 'object',
+      properties: { file: { type: 'string' } },
+      required: ['file'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'inspect',
+    description:
+      'Render the current local app in Chromium. Returns screenshot, visible page text and errors. Optionally click one visible element by exact text first.',
+    inputSchema: {
+      type: 'object',
+      properties: { mobile: { type: 'boolean' }, click: { type: 'string' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'check',
+    description: 'Run the trusted project TypeScript check on current sources.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+]
+async function call(name: string, args: unknown) {
+  if (name === 'remove') {
+    if (
+      !args ||
+      typeof args !== 'object' ||
+      !('file' in args) ||
+      typeof args.file !== 'string' ||
+      args.file === 'index.html' ||
+      !sources(process.cwd()).has(args.file)
+    )
+      throw Error('Not an editable source file')
+    unlinkSync(args.file)
+    return [{ type: 'text', text: 'Removed ' + args.file }]
+  }
+  if (name === 'check') return [{ type: 'text', text: await typecheck(process.cwd()) }]
+  if (name !== 'inspect') throw Error('Unknown tool')
+  const mobile = !!args && typeof args === 'object' && 'mobile' in args && args.mobile === true
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({
+      viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 840 },
+      serviceWorkers: 'block',
+    })
+    page.setDefaultTimeout(9000)
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page
+      .context()
+      .route('**/*', (r) => (r.request().url().startsWith(url) ? r.continue() : r.abort()))
+    await page.goto(url)
+    if (args && typeof args === 'object' && 'click' in args && typeof args.click === 'string')
+      await page.getByText(args.click, { exact: true }).first().click()
+    return [
+      {
+        type: 'text',
+        text: ('Errors: ' + errors.join('; ') + '\n' + (await page.locator('body').innerText())).slice(
+          0,
+          3500,
+        ),
+      },
+      {
+        type: 'image',
+        mimeType: 'image/jpeg',
+        data: (await page.screenshot({ type: 'jpeg', quality: 70 })).toString('base64'),
+      },
+    ]
+  } finally {
+    await browser.close()
+  }
+}
+async function typecheck(cwd: string) {
+  const script = fileURLToPath(new URL('./typecheck.ts', import.meta.url))
+  const r = await promisify(execFile)(process.execPath, [script, cwd], { timeout: 30000 })
+  return r.stdout.slice(0, 4000)
+}
+for await (const line of createInterface({ input: process.stdin })) {
+  const req = JSON.parse(line)
+  if (req.id === undefined) continue
+  const send = (resp: object) => console.log(JSON.stringify({ jsonrpc: '2.0', id: req.id, ...resp }))
+  try {
+    if (req.method === 'initialize')
+      send({
+        result: {
+          protocolVersion: req.params.protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: 'studio', version: '1.0.0' },
+        },
+      })
+    else if (req.method === 'tools/list') send({ result: { tools } })
+    else if (req.method === 'tools/call')
+      send({ result: { content: await call(req.params.name, req.params.arguments) } })
+    else if (req.method === 'ping') send({ result: {} })
+    else send({ error: { code: -32601, message: 'Unknown method' } })
+  } catch (e) {
+    send({ result: { isError: true, content: [{ type: 'text', text: String(e).slice(0, 800) }] } })
+  }
+}

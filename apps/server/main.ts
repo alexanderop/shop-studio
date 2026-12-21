@@ -7,10 +7,23 @@ import { WebSocketServer } from 'ws'
 import { Effect, Schema as S } from 'effect'
 import { build } from 'vite'
 import { edit } from './claude.ts'
-import { preview, verify, shot } from './check.ts'
-import { apply, assertClean, create, destination, diff, dir, work, publish } from './git.ts'
+import { verify, shot } from './check.ts'
+import { preview } from './preview.ts'
+import { project } from '../../studio.config.ts'
+import { syncTree, sources } from './files.ts'
+import {
+  apply,
+  assertClean,
+  create,
+  destination,
+  diff,
+  dir,
+  materialize,
+  publish,
+  changed,
+} from './git.ts'
 import { State, Command, invalidate, permitted, type Proposal } from '../../packages/core/proposal.ts'
-import { products } from '../storefront/catalog.ts'
+import { rmSync, renameSync } from 'node:fs'
 const port = Number(process.env.STUDIO_PORT || 4177)
 const origin = 'http://127.0.0.1:' + port
 const token = randomBytes(32).toString('hex')
@@ -22,11 +35,23 @@ await new Promise<void>((ok, fail) => {
 const lock = new DatabaseSync(join(dir, 'lock.sqlite'))
 lock.exec('BEGIN EXCLUSIVE')
 const db = new DatabaseSync(join(dir, 'studio.sqlite'))
-if (Number(db.prepare('pragma user_version').get()?.user_version) > 1)
-  throw Error('Unsupported newer database.')
+const version = Number(db.prepare('pragma user_version').get()?.user_version)
+if (version > 2) throw Error('Unsupported newer database.')
 db.exec(
-  'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS proposals(id TEXT PRIMARY KEY, version INTEGER, data TEXT); CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, body TEXT); CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY); PRAGMA user_version=1',
+  'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS proposals(id TEXT PRIMARY KEY, version INTEGER, data TEXT); CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, body TEXT); CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY);',
 )
+if (version < 2) {
+  db.exec('BEGIN IMMEDIATE')
+  for (const row of db.prepare('SELECT data FROM proposals').all()) {
+    const old: Proposal = S.decodeUnknownSync(State)(JSON.parse(String(row.data)))
+    if (['review', 'approved'].includes(old.phase)) {
+      invalidate(old)
+      old.phase = 'review'
+    }
+    db.prepare('UPDATE proposals SET data=? WHERE id=?').run(JSON.stringify(old), old.proposal)
+  }
+  db.exec('PRAGMA user_version=2; COMMIT')
+}
 const last = db.prepare('SELECT data FROM proposals ORDER BY version DESC LIMIT 1').get()
 let s: Proposal = last ? S.decodeUnknownSync(State)(JSON.parse(String(last.data))) : create()
 let switching = false
@@ -43,7 +68,9 @@ function hasEvidence() {
 }
 function snapshot() {
   return JSON.stringify({
-    state: s,
+    state: { ...s, session: undefined },
+    project: { name: project.name, suggestions: project.suggestions },
+    files: changed(s).map((name) => name.slice(project.source.length + 1)),
     previewUrl,
     issue,
     repo: destination(),
@@ -91,17 +118,24 @@ function progress(text: string) {
 async function startPreview() {
   previewUrl = ''
   issue = ''
-  await live?.close()
+  if (live) {
+    await live.close()
+    live = undefined
+  }
   try {
     assertClean(s)
-    live = await preview(join(work(s), 'apps/storefront'))
-    previewUrl = live.resolvedUrls!.local[0]
+    const root = join(dir, 'live-' + s.proposal)
+    if (existsSync(root)) renameSync(root, root + '-previous-' + Date.now())
+    renameSync(materialize(s.head), root)
+    live = await preview(root)
+    previewUrl = live.url
   } catch (e) {
     issue = String(e)
   }
   notify()
 }
 if (['editing', 'checking', 'publishing'].includes(s.phase)) {
+  delete s.session
   s.phase = s.phase === 'publishing' ? 'uncertain' : 'interrupted'
   message(
     'Studio stopped during an operation. Check the saved work before continuing. Nothing was replayed.',
@@ -125,31 +159,45 @@ async function execute(c: Command, abort: AbortController) {
       return
     }
     if (c.action === 'prompt' || c.action === 'undo') {
-      const product = products.find((p) => p.id === c.product)
+      if (!live) throw Error('Preview unavailable. Reopen this proposal.')
       const previous = s.history.at(-1)
-      const layout =
-        c.action === 'undo' && previous
-          ? previous.layout
-          : await Effect.runPromise(
-              Effect.scoped(
-                edit(s.layout, c.text, product?.name || 'All drinks', work(s), abort.signal, progress),
-              ),
-            )
-      if (abort.signal.aborted) throw Error('Edit cancelled')
-      const head = apply(s, layout)
-      s.history =
-        c.action === 'undo' ? s.history.slice(0, -1) : [...s.history, { layout: s.layout, head: s.head }]
+      if (c.action === 'undo') {
+        if (!previous) throw Error('No previous snapshot')
+        const restore = materialize(previous.head)
+        try {
+          syncTree(live.root, sources(restore))
+        } finally {
+          rmSync(restore, { recursive: true, force: true })
+        }
+        delete s.session
+      } else {
+        const reply = await Effect.runPromise(
+          Effect.scoped(
+            edit(c.text, c.selection, live.root, live.url, s.session, abort.signal, progress),
+          ),
+        )
+        if (abort.signal.aborted) throw Error('Cancelled')
+        s.session = reply.session
+        message(reply.summary)
+      }
+      if (abort.signal.aborted) throw Error('Cancelled')
+      const head = apply(s, live.root)
+      if (head === s.head) {
+        s.phase = diff(s) ? 'review' : 'ready'
+        s.activity = [...s.activity, 'No files changed']
+        return
+      }
+      s.history = c.action === 'undo' ? s.history.slice(0, -1) : [...s.history, { head: s.head }]
       s.head = head
-      s.layout = layout
       s.phase = 'checking'
       if (!diff(s)) {
         s.phase = 'ready'
         s.history = []
-        s.activity = [...s.activity, 'Original card restored']
-        message('Original card restored. There are no changes to apply.')
+        s.activity = [...s.activity, 'Original files restored']
+        message('Original files restored. There are no changes to apply.')
         return
       }
-      progress('Updated storefront · ' + head.slice(0, 7))
+      progress('Committed source changes · ' + head.slice(0, 7))
     }
     assertClean(s)
     progress('Checking an isolated copy in Chromium')
@@ -161,9 +209,13 @@ async function execute(c: Command, abort: AbortController) {
     s.verified = s.head
     s.phase = 'review'
     message(
-      'The product card is updated. Desktop and mobile checks passed. Review the screenshots and source changes before applying.',
+      'Desktop and mobile checks passed. Review the screenshots and source changes before applying.',
     )
   } catch (error) {
+    if (s.phase === 'editing') {
+      delete s.session
+      await startPreview()
+    }
     if (c.action === 'publish') s.phase = 'uncertain'
     else s.phase = s.phase === 'checking' ? 'review' : 'interrupted'
     const detail = error instanceof Error ? error.message : String(error)
@@ -223,18 +275,17 @@ async function handle(c: Command) {
     s.phase = 'publishing'
   } else {
     if (c.action === 'prompt') {
-      if (!c.text.trim() || (c.product !== 0 && !products.some((p) => p.id === c.product)))
-        throw Error('Invalid request')
+      if (!c.text.trim()) throw Error('Invalid request')
       message(c.text, 'user')
     }
     invalidate(s)
     s.phase = c.action === 'verify' ? 'checking' : 'editing'
     s.activity = [
       c.action === 'undo'
-        ? 'Restoring previous card'
+        ? 'Restoring previous revision'
         : c.action === 'verify'
           ? 'Rechecking candidate'
-          : 'Reading product card and catalog rules',
+          : 'Opening project sources',
     ]
   }
   const abort = new AbortController()

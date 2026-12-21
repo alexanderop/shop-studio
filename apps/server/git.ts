@@ -1,14 +1,13 @@
-import { withoutFavorites } from '../../packages/core/favorites.ts'
+import { project } from '../../studio.config.ts'
+import { allowed, sources, syncTree } from './files.ts'
+import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, lstatSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, lstatSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fresh, type Proposal } from '../../packages/core/proposal.ts'
-import { renderCard, type Layout } from '../../packages/core/card.ts'
+
 export const dir = resolve('.studio')
 mkdirSync(dir, { recursive: true, mode: 0o700 })
-export const file = 'apps/storefront/ProductCard.vue'
-const shop = 'apps/storefront/App.vue'
 export const work = (s: Proposal) => join(dir, s.proposal)
 export function run(cwd: string, cmd: string, ...args: string[]) {
   return execFileSync(cmd, args, {
@@ -34,8 +33,6 @@ export function git(cwd: string, ...args: string[]) {
 }
 export function create() {
   const s = fresh('proposal-' + randomUUID().slice(0, 12), git('.', 'rev-parse', 'main'))
-  if (git('.', 'show', s.base + ':' + file) !== renderCard(s.layout).trimEnd())
-    throw Error('Base card differs from the supported layout.')
   git('.', 'worktree', 'add', '-b', s.proposal, work(s), s.base)
   return s
 }
@@ -46,35 +43,37 @@ export function assertClean(s: Proposal) {
     git(cwd, 'branch', '--show-current') !== s.proposal ||
     git(cwd, 'rev-parse', 'HEAD') !== s.head ||
     git(cwd, 'status', '--porcelain', '--untracked-files=all') ||
-    !lstatSync(join(cwd, file)).isFile() ||
-    readFileSync(join(cwd, file), 'utf8') !== renderCard(s.layout)
+    !lstatSync(join(cwd, project.source)).isDirectory()
   )
     throw Error(
       'The worktree changed outside Studio. Preserved all files. Start a new proposal or inspect ' + cwd,
     )
 }
-export function apply(s: Proposal, layout: Layout) {
+export function changed(s: Proposal) {
+  return git('.', 'diff', '--no-renames', '--name-only', s.base, s.head).split('\n').filter(Boolean)
+}
+export function validatePaths(names: string[]) {
+  if (
+    !names.length ||
+    names.some(
+      (name) =>
+        !name.startsWith(project.source + '/') || !allowed(name.slice(project.source.length + 1)),
+    )
+  )
+    throw Error('Unexpected change outside the approved source tree.')
+}
+export function apply(s: Proposal, root: string) {
   assertClean(s)
   const cwd = work(s)
-  const changes = new Map<string, string>()
-  if (renderCard(layout) !== renderCard(s.layout)) changes.set(file, renderCard(layout))
-  if ((layout.favorites ?? true) !== (s.layout.favorites ?? true)) {
-    const original = git(cwd, 'show', s.base + ':' + shop) + '\n'
-    if (!lstatSync(join(cwd, shop)).isFile()) throw Error('Unexpected storefront file')
-    changes.set(shop, layout.favorites === false ? withoutFavorites(original) : original)
-  }
-  if (!changes.size)
-    throw Error('This request leaves the product card unchanged. Try a different change.')
-  for (const [name, content] of changes) writeFileSync(join(cwd, name), content)
-  git(cwd, 'add', '--', ...changes.keys())
-  git(
-    cwd,
-    'commit',
-    '-qm',
-    'feat(storefront): update product card presentation',
-    '--',
-    ...changes.keys(),
-  )
+  const target = join(cwd, project.source)
+  if (realpathSync(target) !== join(realpathSync(cwd), project.source))
+    throw Error('Unexpected workspace path')
+  syncTree(target, sources(root))
+  git(cwd, 'add', '-A', '--', project.source)
+  const paths = git(cwd, 'diff', '--cached', '--name-only', '--no-renames').split('\n').filter(Boolean)
+  if (!paths.length) return s.head
+  validatePaths(paths)
+  git(cwd, 'commit', '-qm', 'feat: update project from studio proposal', '--', project.source)
   return git(cwd, 'rev-parse', 'HEAD')
 }
 export function diff(s: Proposal) {
@@ -94,16 +93,14 @@ export function destination() {
 }
 export function publish(s: Proposal, markCreate: () => void, attempted: boolean) {
   assertClean(s)
+  validatePaths(changed(s))
   const repo = destination()
   if (
     !repo ||
     s.destination !== repo ||
     s.head !== s.verified ||
     s.head !== s.approved ||
-    s.base === s.head ||
-    git(work(s), 'diff', '--name-only', '--no-renames', s.base, s.head)
-      .split('\n')
-      .some((name) => name !== file && name !== shop)
+    s.base === s.head
   )
     throw Error('The approved candidate or destination changed.')
   const branch = 'refs/heads/' + s.proposal
@@ -153,9 +150,9 @@ export function publish(s: Proposal, markCreate: () => void, attempted: boolean)
     '--base',
     'main',
     '--title',
-    'feat(storefront): update product card presentation',
+    'feat: update application from studio proposal',
     '--body',
-    'Product card update from Shop Studio.\n\n' +
+    'Application update from Shop Studio.\n\n' +
       s.checks.join('\n') +
       '\n\nReviewed revision ' +
       s.head +
@@ -168,11 +165,21 @@ export function publish(s: Proposal, markCreate: () => void, attempted: boolean)
   return url
 }
 export function materialize(head: string) {
-  const target = join(dir, 'snapshots', head)
-  if (!existsSync(target)) mkdirSync(target, { recursive: true })
-  for (const name of git('.', 'ls-tree', '-r', '--name-only', head, 'apps/storefront').split('\n')) {
-    if (!/^apps\/storefront\/[\w.-]+$/.test(name)) throw Error('Unexpected storefront source')
-    writeFileSync(join(target, name.split('/').pop() || ''), git('.', 'show', head + ':' + name) + '\n')
+  if (!/^[a-f0-9]{40}$/.test(head)) throw Error('Invalid commit')
+  const target = mkdtempSync(join(dir, 'source-'))
+  for (const entry of git('.', 'ls-tree', '-r', head, project.source).split('\n')) {
+    const [meta, path] = entry.split('\t')
+    if (!path?.startsWith(project.source + '/') || !meta.startsWith('100644 blob '))
+      throw Error('Unsupported source entry')
+    const name = path.slice(project.source.length + 1)
+    if (name === 'vite.config.ts') continue
+    if (!allowed(name)) throw Error('Unsupported source: ' + name)
+    mkdirSync(join(target, name, '..'), { recursive: true })
+    writeFileSync(
+      join(target, name),
+      execFileSync('git', ['cat-file', 'blob', meta.split(' ')[2]], { maxBuffer: 256000 }),
+    )
   }
+  sources(target)
   return target
 }

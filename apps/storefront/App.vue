@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref } from 'vue'
 import { Heart, ShoppingBasket, Plus, Minus, Search, X, ChevronDown, Leaf } from 'lucide-vue-next'
 import ProductCard from './ProductCard.vue'
 import Drink from './Drink.vue'
-import { products, type Product } from './catalog'
+import { products } from './catalog'
 import '@fontsource-variable/dm-sans'
 import '@fontsource/fraunces/600.css'
 import './shop.css'
@@ -12,9 +12,7 @@ const category = ref('All drinks'),
   sort = ref('Featured'),
   search = ref(''),
   searching = ref(false)
-const inspecting = ref(false),
-  selected = ref(0),
-  saved = ref<number[]>([]),
+const saved = ref<number[]>([]),
   cart = ref<Record<number, number>>({}),
   basket = ref(false)
 const count = computed(() => Object.values(cart.value).reduce((a, b) => a + b, 0))
@@ -30,24 +28,6 @@ const visible = computed(() =>
       sort.value === 'Featured' ? 0 : (a.price - b.price) * (sort.value === 'Low price' ? 1 : -1),
     ),
 )
-const studio = new URLSearchParams(location.search).get('studio')
-const generation = new URLSearchParams(location.search).get('generation')
-function tell(data: object) {
-  if (studio && parent !== window) parent.postMessage({ ...data, generation }, studio)
-}
-onMounted(() => tell({ type: 'ready' }))
-window.addEventListener('message', (e) => {
-  if (e.origin !== studio || e.source !== parent || e.data?.type !== 'inspect') return
-  inspecting.value = e.data.on === true
-  selected.value = Number(e.data.id) || 0
-})
-function choose(e: Event, p: Product) {
-  if (!inspecting.value) return
-  e.preventDefault()
-  e.stopPropagation()
-  selected.value = p.id
-  tell({ type: 'select', id: p.id })
-}
 function change(id: number, by: number) {
   cart.value[id] = Math.max(0, (cart.value[id] || 0) + by)
 }
@@ -164,16 +144,8 @@ function toggleSearch() {
         </select></label
       >
     </div>
-    <div class="grid" :class="{ inspecting }">
-      <article
-        v-for="p in visible"
-        :key="p.id"
-        :data-product="p.id"
-        :class="{ selected: p.id === selected }"
-        :tabindex="inspecting ? 0 : undefined"
-        @click.capture="choose($event, p)"
-        @keydown.enter="choose($event, p)"
-      >
+    <div class="grid">
+      <article v-for="p in visible" :key="p.id" :data-product="p.id">
         <div class="image" :style="{ background: p.bg }">
           <Drink :p="p" /><span v-if="p.old">−{{ Math.round(100 * (1 - p.price / p.old)) }}%</span>
           <button

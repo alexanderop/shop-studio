@@ -1,12 +1,12 @@
 import { Schema as S } from 'effect'
-import { Layout, initial } from './card.ts'
+
 export const Action = S.Literals(['prompt', 'cancel', 'undo', 'approve', 'publish', 'new', 'verify'])
 export const Command = S.Struct({
   action: Action,
   version: S.Int,
   id: S.String.check(S.isPattern(/^[\w-]{8,70}$/)),
   text: S.String.check(S.isMaxLength(2000)),
-  product: S.Int,
+  selection: S.String.check(S.isMaxLength(1200)),
 })
 export type Command = typeof Command.Type
 export const State = S.Struct({
@@ -30,8 +30,8 @@ export const State = S.Struct({
   checks: S.Array(S.String),
   verified: S.String,
   approved: S.String,
-  history: S.Array(S.Struct({ head: S.String, layout: Layout })),
-  layout: Layout,
+  history: S.Array(S.Struct({ head: S.String })),
+  session: S.optionalKey(S.String),
   pr: S.String,
   destination: S.String,
 })
@@ -47,7 +47,7 @@ export function fresh(proposal: string, base: string): Proposal {
     activity: [],
     checks: [],
     history: [],
-    layout: initial,
+
     verified: '',
     approved: '',
     pr: '',
