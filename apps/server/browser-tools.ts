@@ -8,9 +8,44 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { Schema as S } from 'effect'
 import { Question } from '../../packages/core/proposal.ts'
+import { Working } from '../../packages/core/spot.ts'
 const url = process.argv[2]
 if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) throw Error('Missing local preview')
 const tools = [
+  {
+    name: 'working_on',
+    description:
+      'Tell the user what you are about to change. Studio marks that place in the preview they are watching and lists it as finished afterwards. Call it right before each visible change, not after, and again for each separate change. Point at the template lines that render the thing, also when you will edit a script, style or API file. Nothing else depends on the result.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file: {
+          type: 'string',
+          maxLength: 200,
+          description: 'Relative path of the .vue file, e.g. App.vue',
+        },
+        from: {
+          type: 'integer',
+          minimum: 1,
+          description: 'First template line of the element, as Read shows it now',
+        },
+        to: { type: 'integer', minimum: 1, description: 'Last template line of the element' },
+        done: {
+          type: 'string',
+          maxLength: 40,
+          description: 'The finished change as a past tense verb, capitalized, e.g. "Resized"',
+        },
+        what: {
+          type: 'string',
+          maxLength: 60,
+          description:
+            'The thing in a few plain words without an article, as someone looking at the page would name it, e.g. "hero title". Never a tag, class, component or file name.',
+        },
+      },
+      required: ['file', 'from', 'to', 'done', 'what'],
+      additionalProperties: false,
+    },
+  },
   {
     name: 'ask',
     description:
@@ -82,6 +117,10 @@ async function call(name: string, args: unknown) {
     return [
       { type: 'text', text: 'The user can see the question. End your turn now. Do not change files.' },
     ]
+  }
+  if (name === 'working_on') {
+    if (!S.is(Working)(args)) throw Error('Provide file, from, to, done and what')
+    return [{ type: 'text', text: 'Noted.' }]
   }
   if (name === 'api') {
     if (!args || typeof args !== 'object' || !('path' in args) || typeof args.path !== 'string')

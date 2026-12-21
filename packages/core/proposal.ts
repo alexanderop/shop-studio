@@ -55,7 +55,11 @@ export const State = S.Struct({
     'uncertain',
   ]),
   messages: S.Array(
-    S.Struct({ role: S.Literals(['plan', 'user', 'assistant', 'error']), text: S.String }),
+    S.Struct({
+      role: S.Literals(['plan', 'user', 'assistant', 'error']),
+      text: S.String,
+      done: S.optionalKey(S.Array(S.String)),
+    }),
   ),
   activity: S.Array(S.String),
   checks: S.Array(S.String),

@@ -41,7 +41,8 @@ if (resumed && !previous) {
   process.exit(1)
 }
 emit({ type: 'system', subtype: 'init' })
-let steering = false
+let steering = false,
+  pointing = false
 createInterface({ input: process.stdin }).on('line', (line) => {
   const { uuid, message } = JSON.parse(line)
   emit({ type: 'user', isReplay: true, uuid, message })
@@ -51,6 +52,37 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (text.includes('"unfixable"')) return finish('I could not fix it.')
     writeFileSync('main.ts', readFileSync('main.ts', 'utf8').replace(/\nconst broken.*\n/, '\n'))
     return void setTimeout(() => finish('Fixed the type error.'), 1500)
+  }
+  // Says where it works, edits so that lines move, then keeps going for a while.
+  if (pointing) return
+  if (text.includes('Request: point')) {
+    pointing = true
+    const line = readFileSync('App.vue', 'utf8').split('\n').findIndex((l) => l.includes('<h1>')) + 1
+    setTimeout(() => {
+      tool('mcp__studio__working_on', {
+        file: 'App.vue',
+        from: line,
+        to: line,
+        done: 'Renamed',
+        what: 'hero title',
+      })
+    }, 2500)
+    setTimeout(() => {
+      retitle('Pointed')
+      const file = readFileSync('App.vue', 'utf8')
+      writeFileSync('App.vue', file.replace('<template>', '<template>\n  <!-- moved -->\n'))
+    }, 5000)
+    return void setTimeout(() => finish('Done pointing.'), 8000)
+  }
+  if (text.includes('Request: hidden')) {
+    const line = readFileSync('App.vue', 'utf8').split('\n').findIndex((l) => l.includes('Your cart<')) + 1
+    return void tool('mcp__studio__working_on', {
+      file: 'App.vue',
+      from: line,
+      to: line,
+      done: 'Renamed',
+      what: 'cart heading',
+    })
   }
   if (text.includes('Request: wait'))
     return void ((steering = true), tool('Read', { file_path: 'App.vue' }))

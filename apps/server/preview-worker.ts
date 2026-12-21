@@ -1,10 +1,12 @@
 import { apiPlugin } from './api.ts'
+import { locate } from './locate.ts'
 import { createServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-const [root, cacheDir, data] = process.argv.slice(2)
-const inspector = readFileSync(new URL('./inspector.js', import.meta.url), 'utf8')
+const [root, cacheDir, data, live] = process.argv.slice(2)
+const script = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8')
+const inspector = script('./inspector.js') + script('./spots.js')
 const vite = await createServer({
   root,
   cacheDir,
@@ -14,7 +16,8 @@ const vite = await createServer({
   css: { postcss: { plugins: [] } },
   plugins: [
     apiPlugin(root, data),
-    vue(),
+    // Only the preview people look at. Checks run on the page as it will ship.
+    vue(live ? { template: { compilerOptions: { nodeTransforms: [locate(root)] } } } : {}),
     {
       name: 'studio-picker',
       transformIndexHtml() {

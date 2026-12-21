@@ -44,6 +44,7 @@ import type { Proposal, Command } from '../../packages/core/proposal'
 import '@fontsource-variable/inter'
 import './style.css'
 import DesignSystem from './DesignSystem.vue'
+import type { Spot } from '../../packages/core/spot'
 import type { Library } from '../../packages/core/design'
 import AgentProgress from './AgentProgress.vue'
 type Snapshot = {
@@ -53,6 +54,8 @@ type Snapshot = {
   project: { name: string; suggestions: { label: string; prompt: string }[] }
   proposals: { id: string; title: string | null; phase: string }[]
   planning: boolean
+  spots: Spot[]
+  focus?: string
   backend: boolean
   requests: { method: string; path: string; ms: number; status: number }[]
   state: Proposal
@@ -194,6 +197,25 @@ function inspect() {
       new URL(src.value).origin,
     )
 }
+// Lines move while Claude edits. The preview reports where a marked element is now.
+const moved = new Map<string, { from: number; to: number }>()
+function showSpots() {
+  if (src.value)
+    frame.value?.contentWindow?.postMessage(
+      {
+        type: 'spots',
+        spots: (snapshot.value?.spots ?? []).map((spot) => ({ ...spot, ...moved.get(spot.id) })),
+      },
+      new URL(src.value).origin,
+    )
+}
+watch(
+  () => JSON.stringify(snapshot.value?.spots),
+  (value) => {
+    if (value === '[]') moved.clear()
+    showSpots()
+  },
+)
 function refresh() {
   loaded.value = false
   reload.value++
@@ -231,7 +253,12 @@ window.addEventListener('message', (e) => {
   )
     return
   if (e.data.type === 'escape') cancelPick()
-  if (e.data.type === 'ready') inspect()
+  if (e.data.type === 'ready') {
+    inspect()
+    showSpots()
+  }
+  if (e.data.type === 'moved' && Number.isInteger(e.data.from) && Number.isInteger(e.data.to))
+    moved.set(String(e.data.id), { from: e.data.from, to: e.data.to })
   if (e.data.type === 'rendered') loaded.value = true
   if (e.data.type === 'blank') loaded.value = false
   if (e.data.type === 'select' && inspecting.value && typeof e.data.selection === 'string') {
@@ -467,6 +494,9 @@ function suggest(value: string) {
                   part.text
                 }}</component></template
               >
+              <ul v-if="msg.done" class="done" aria-label="Finished changes">
+                <li v-for="item in msg.done" :key="item"><Check :size="13" />{{ item }}</li>
+              </ul>
               <button
                 v-if="msg.role === 'plan' && i === s.messages.length - 1 && !finished"
                 class="border usePlan"
@@ -497,6 +527,7 @@ function suggest(value: string) {
               :key="s.proposal"
               :state="s"
               :planning="snapshot.planning"
+              :focus="snapshot.focus"
               :online="online"
             />
             <button v-if="snapshot.patch && !locked" class="border wide" @click="open('Review')">

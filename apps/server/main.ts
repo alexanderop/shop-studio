@@ -8,6 +8,7 @@ import { Effect, Schema as S } from 'effect'
 import { build } from 'vite'
 import { library, designErrors, instructions, settings, saveSettings } from './design.ts'
 import type { Library } from '../../packages/core/design.ts'
+import { createSpots, spotIn } from '../../packages/core/spot.ts'
 import { edit, MissingConversation, type Steer } from './claude.ts'
 import { verify, shot, CheckFailure } from './check.ts'
 import { preview, type RequestLog } from './preview.ts'
@@ -77,6 +78,8 @@ let requests: RequestLog[] = []
 let controller: AbortController | undefined
 // How to message the running Claude, and the version its run started at.
 let steer: Steer | undefined
+// Where Claude is working in the preview.
+const spots = createSpots()
 let started = 0
 let live: Awaited<ReturnType<typeof preview>> | undefined
 let design: Library | undefined
@@ -98,6 +101,13 @@ function snapshot() {
       widths: [1440, 390].filter((w) => existsSync(shot(v.head, w))),
     })),
     planning,
+    spots: [
+      ...spots.list(),
+      ...(['editing', 'checking'].includes(s.phase) ? (s.queue ?? []) : []).flatMap(
+        (item) => spotIn('queue-' + item.id, 'next', item.selection) ?? [],
+      ),
+    ],
+    focus: spots.focus(),
     requests,
     backend: !!live && existsSync(join(live.root, 'api/index.ts')),
     project: { name: project.name, suggestions: project.suggestions },
@@ -141,8 +151,12 @@ function save(c?: Command) {
   }
   notify()
 }
-function message(text: string, role: 'plan' | 'assistant' | 'error' | 'user' = 'assistant') {
-  s.messages = [...s.messages, { role, text }]
+function message(
+  text: string,
+  role: 'plan' | 'assistant' | 'error' | 'user' = 'assistant',
+  done: string[] = [],
+) {
+  s.messages = [...s.messages, { role, text, ...(done.length ? { done } : {}) }]
 }
 function progress(text: string) {
   s.activity = [...s.activity, text]
@@ -223,6 +237,8 @@ async function ask(
           progress,
           onCost,
           onSteer: (send) => (steer = send),
+          onNote: spots.note,
+          onEdit: spots.edit,
           designContext: instructions(design, editing),
         }),
       ),
@@ -292,7 +308,7 @@ async function execute(c: Command, abort: AbortController, evidence: Evidence) {
         const reply = await ask(c, c.text, thread, before, live, abort, onCost)
         thread = reply.thread
         if (reply.question) s.question = reply.question
-        message(reply.question?.question ?? reply.summary)
+        message(reply.question?.question ?? reply.summary, 'assistant', spots.end())
       }
       if (abort.signal.aborted) throw Error('Cancelled')
       const nextDesign = library(sources(live.root))
@@ -330,6 +346,7 @@ async function execute(c: Command, abort: AbortController, evidence: Evidence) {
     } catch (failure) {
       if (!(failure instanceof CheckFailure) || !before || !live) throw failure
       fixing = true
+      spots.resume()
       s.phase = 'editing'
       progress('Fixing failed checks')
       const reply = await ask(
@@ -346,7 +363,7 @@ async function execute(c: Command, abort: AbortController, evidence: Evidence) {
       const nextDesign = library(sources(live.root))
       const head = apply(s, live.root)
       if (c.action === 'prompt') setThread(s, reply.thread)
-      message(reply.summary)
+      message(reply.summary, 'assistant', spots.end())
       s.phase = 'checking'
       if (head === s.head) throw failure
       design = nextDesign
@@ -373,6 +390,7 @@ async function execute(c: Command, abort: AbortController, evidence: Evidence) {
     )
   } finally {
     controller = undefined
+    spots.clear()
     if (c.action !== 'publish') save()
     else if (s.phase === 'uncertain') save()
     // Waiting messages only follow a run that worked. Otherwise the user decides.
@@ -489,6 +507,7 @@ async function handle(c: Command) {
     if (steer?.(c.text, c.selection)) {
       s.queue = s.queue.filter((item) => item.id !== c.id)
       message(c.text, 'user')
+      spots.add(c.id, c.selection)
       progress('Message added to this change')
     }
     return
@@ -542,6 +561,7 @@ async function handle(c: Command) {
   }
   const abort = new AbortController()
   controller = abort
+  if (c.action === 'prompt' || c.action === 'library') spots.start(c.id, c.selection)
   save(c)
   started = s.version
   setImmediate(() => void execute(c, abort, evidence))

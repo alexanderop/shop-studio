@@ -16,6 +16,14 @@
       ? node
       : null
   }
+  // Where an element comes from: the line using a component, or else its own line.
+  function source(el) {
+    const node = el.closest('[data-studio-use],[data-studio-loc]')
+    if (!node) return []
+    const at = JSON.stringify(node.dataset.studioUse || node.dataset.studioLoc)
+    const same = document.querySelectorAll(`[data-studio-use=${at}],[data-studio-loc=${at}]`)
+    return [JSON.parse(at) + '#' + [...same].indexOf(node)]
+  }
   let hovered
   const box = document.createElement('div')
   box.style.cssText =
@@ -65,6 +73,7 @@
       if (!active) return
       e.stopImmediatePropagation()
       e.preventDefault()
+      if (e.target.closest?.('[data-studio-overlay]')) return
       const el = pick(e.target)
       if (!el) return
       active = false
@@ -98,7 +107,14 @@
       send({
         type: 'select',
         text: el.innerText?.trim(),
-        selection: [label, location.pathname, innerWidth + 'px', ...new Set(files), path.join(' > ')]
+        selection: [
+          label,
+          location.pathname,
+          innerWidth + 'px',
+          ...source(el),
+          ...new Set(files),
+          path.join(' > '),
+        ]
           .join(' · ')
           .slice(0, 1100),
       })

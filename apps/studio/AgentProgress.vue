@@ -2,7 +2,7 @@
 import { computed, ref, watch, nextTick } from 'vue'
 import { Sparkles, ChevronDown, Check, AlertCircle, LoaderCircle } from 'lucide-vue-next'
 import type { Proposal } from '../../packages/core/proposal'
-const props = defineProps<{ state: Proposal; planning: boolean; online: boolean }>()
+const props = defineProps<{ state: Proposal; planning: boolean; focus?: string; online: boolean }>()
 const expanded = ref(false)
 const log = ref<HTMLElement>()
 const running = computed(() => props.planning || ['editing', 'checking'].includes(props.state.phase))
@@ -49,6 +49,8 @@ const title = computed(() => {
   const s = props.state
   if (!props.online) return 'Waiting to reconnect'
   if (running.value) {
+    if (last.value.startsWith('Working on ')) return last.value
+    if (props.focus && /^(Edit|Write) · /.test(last.value)) return 'Working on ' + props.focus
     if (last.value.includes(' · design-system/')) return 'Working on shared components'
     if (last.value.startsWith('Committed')) return 'Preparing the updated preview'
     return (
