@@ -1,7 +1,19 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { UiPrice } from './design-system'
 import type { Product } from './catalog'
-defineProps<{ product: Product }>()
+const props = defineProps<{ product: Product }>()
+
+// price holds the current (sale) price for offers, so the unit price follows it
+const perLitre = computed(() => {
+  const match = /^([\d.,]+)\s*(ml|cl|l)$/i.exec(props.product.volume.trim())
+  if (!match) return null
+  const value = Number(match[1].replace(',', '.'))
+  const unit = match[2].toLowerCase()
+  const litres = unit === 'ml' ? value / 1000 : unit === 'cl' ? value / 100 : value
+  if (!litres) return null
+  return (props.product.price / litres).toFixed(2)
+})
 </script>
 
 <template>
@@ -9,6 +21,7 @@ defineProps<{ product: Product }>()
     <small>{{ product.brand }} · {{ product.volume }}</small>
     <h3>{{ product.name }}</h3>
     <UiPrice :amount="product.price" :old="product.old"/>
+    <small v-if="perLitre" class="unit-price">€{{ perLitre }} / L</small>
   </div>
 </template>
 
