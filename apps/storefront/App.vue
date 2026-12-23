@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Heart, ShoppingBasket, Plus, Minus, Search, X, ChevronDown, Leaf } from 'lucide-vue-next'
+import { Heart, ShoppingBasket, Plus, Minus, Search, X, ChevronDown, Leaf, Sparkles } from 'lucide-vue-next'
 import ProductCard from './ProductCard.vue'
 import Drink from './Drink.vue'
 import type { Product } from './catalog'
@@ -88,9 +88,9 @@ function toggleSearch() {
     />
     <section class="hero">
       <div>
-        <span>THE GROVE MARKET</span>
-        <h1>Drinks &amp; more</h1>
-        <p>From craft brews to fresh, fruity fizz.</p>
+        <span class="kicker"><Sparkles :size="12" aria-hidden="true" /> THE GROVE MARKET</span>
+        <h1>Sips &amp; smiles <span class="uwu" aria-hidden="true">uwu</span></h1>
+        <p>Craft brews and fruity fizz, picked with lots of love ♡</p>
       </div>
       <svg viewBox="0 0 360 160" aria-hidden="true">
         <defs>
@@ -164,10 +164,11 @@ function toggleSearch() {
       >
     </div>
     <div class="grid">
-      <UiCard v-for="p in visible" :key="p.id" :data-product="p.id">
+      <UiCard v-for="p in visible" :key="p.id" :data-product="p.id" class="cute">
         <div class="image" :style="{ background: p.bg }">
+          <Sparkles class="twinkle" :size="18" aria-hidden="true" />
           <Drink :p="p" /><UiBadge variant="discount" class="sale" v-if="p.old"
-            >−{{ Math.round(100 * (1 - p.price / p.old)) }}%</UiBadge
+            >✨ −{{ Math.round(100 * (1 - p.price / p.old)) }}%</UiBadge
           >
           <UiButton
             variant="plain"
@@ -191,10 +192,13 @@ function toggleSearch() {
       </UiCard>
     </div>
     <p v-if="failed" role="alert">
-      Couldn’t load drinks. <UiButton variant="plain" @click="load">Try again</UiButton>
+      Oopsie, the drinks got shy and didn’t load (｡•́︿•̀｡)
+      <UiButton variant="plain" @click="load">Try again</UiButton>
     </p>
-    <p v-else-if="loading && !products.length">Loading drinks…</p>
-    <p v-else-if="!visible.length">No drinks here yet. Try another category or save a favorite.</p>
+    <p v-else-if="loading && !products.length">Pouring your drinks… ✨</p>
+    <p v-else-if="!visible.length">
+      Nothing here yet, uwu. Try another category or heart a favorite ♡
+    </p>
   </main>
   <div v-if="basket" class="shade" @click.self="basket = false">
     <aside>
@@ -202,7 +206,7 @@ function toggleSearch() {
         ><X
       /></UiButton>
       <h2>Your cart</h2>
-      <p v-if="!count">Your cart is empty.</p>
+      <p v-if="!count">Your cart is empty and a little lonely (´• ω •`)</p>
       <div v-for="p in products.filter((p) => cart[p.id])" :key="p.id">
         {{ p.name }}
         <UiButton variant="plain" :aria-label="'Remove ' + p.name" @click="change(p.id, -1)"
