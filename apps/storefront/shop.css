@@ -176,6 +176,76 @@ select {
   width: 32px;
   height: 32px;
 }
+/* Cute "uwu" look */
+.hero .kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--brand);
+}
+.hero .kicker svg {
+  position: static;
+  height: auto;
+}
+.hero .uwu {
+  font: italic 500 0.5em var(--font-heading);
+  letter-spacing: 0;
+  color: var(--brand);
+  background: var(--soft);
+  border-radius: calc(var(--radius) * 2);
+  padding: 0 var(--space-3);
+  vertical-align: middle;
+}
+.grid > article.cute {
+  background: var(--soft);
+  border-radius: calc(var(--radius) * 2);
+  padding: var(--space-2) var(--space-2) var(--space-3);
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.cute:hover {
+  transform: translateY(calc(var(--space-1) * -1)) rotate(-0.6deg);
+  box-shadow: 0 var(--space-2) var(--space-5) color-mix(in srgb, var(--brand) 14%, transparent);
+}
+.cute .image {
+  border-radius: calc(var(--radius) * 1.6);
+}
+.cute .details {
+  padding-left: var(--space-2);
+  padding-right: var(--space-2);
+}
+.cute .add {
+  background: var(--brand);
+  color: var(--on-brand);
+  bottom: var(--space-3);
+  right: var(--space-3);
+}
+.cute .image .sale {
+  border-radius: calc(var(--radius) * 2);
+}
+.image > .twinkle {
+  position: absolute;
+  width: auto;
+  left: var(--space-3);
+  bottom: var(--space-3);
+  color: var(--brand);
+  opacity: 0.7;
+  animation: twinkle 2.4s ease-in-out infinite;
+}
+@keyframes twinkle {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.75) rotate(20deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .twinkle,
+  .cute {
+    animation: none;
+    transition: none;
+  }
+}
 .shade {
   position: fixed;
   inset: 0;
